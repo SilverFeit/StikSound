@@ -3,19 +3,24 @@ import { StikSoundError } from "@stiksound/core";
 import packageJson from "../package.json";
 import { CliInputError } from "./errors";
 import { resolveUserPath, writeExactFile } from "./files";
-import { formatDoctorHuman, formatExportHuman, formatProbeHuman, formatSearchHuman } from "./format";
+import { formatDoctorHuman, formatExportHuman, formatPackPlanHuman, formatPackResultHuman, formatProbeHuman, formatSearchHuman } from "./format";
 import {
   ENABLED_PROFILES,
+  PACK_AUDIO_MODES,
   TEXT_STICKER_STYLES,
+  createPack,
   createServiceContext,
   createSoundSticker,
   exportSavedProject,
   isEnabledProfile,
+  isPackAudioMode,
   isTextStickerStyle,
+  planPack,
   probeMedia,
   runDoctor,
   searchSounds,
   type EnabledProfile,
+  type PackAudioMode,
   type ServiceOptions,
   type TextStickerStyle
 } from "./service";
@@ -46,6 +51,7 @@ Usage:
 
 Commands:
   create <image>       Create a sound sticker from an image/GIF/clip or --text + audio / MyInstants URL
+  pack   <input-dir>   Turn a folder of images, GIFs or clips into a local sticker pack
   search <query>       Search sound effects on MyInstants by keyword or description
   probe  <file>        Inspect an image, GIF, clip, audio file or .stiksound.zip project
   export <project>     Re-export a saved .stiksound.zip project (optionally changing profile/edits)
@@ -151,7 +157,40 @@ Starts the StikSound MCP server over stdio (stdout is reserved for MCP protocol 
 
 Options:
   --output-dir <dir>           Default output folder for exports (default: ~/Downloads/StikSound)
-  --print-config               Print ready-to-use MCP client config snippets (Claude Code, Codex, Claude Desktop, Cursor)`
+  --print-config               Print ready-to-use MCP client config snippets (Claude Code, Codex, Claude Desktop, Cursor)`,
+
+  pack: `Usage:
+  stiksound pack <input-dir> [options]
+
+Turns a folder of PNG/JPG/WebP/GIF/video files into a local sticker pack with pack.json.
+
+Options:
+  -p, --profile <profile>      standard-webp (default), video-mp4, video-webm-alpha, sound-bundle
+  --audio-mode <mode>          auto (default), none, shared, match, embedded, roulette
+  -a, --audio <path>           Shared audio file for every visual (forces shared)
+  -u, --url <myinstants-url>   Shared MyInstants sound URL for every visual (forces shared)
+  --seed <n>                   Deterministic PRNG seed (only with --audio-mode roulette)
+  --start <time>               Fragment start: ms, seconds or mm:ss
+  --end <time>                 Fragment end: ms, seconds or mm:ss
+  --trim <start|loudest>       Auto-trim strategy when --start/--end are omitted (default: start)
+  -d, --max-duration <5|10>    Maximum duration preset in seconds (default: 10)
+  --volume <0..1>              Audio gain (default: 1)
+  --crop-x <0..1>              Horizontal 1:1 crop anchor (default: 0.5)
+  --crop-y <0..1>              Vertical 1:1 crop anchor (default: 0.5)
+  --matte, --bg <#RRGGBB>      Background fill for MP4 matte
+  -n, --name <name>            Pack name (default: input directory name)
+  --output-dir <dir>           Parent output directory (default: ~/Downloads/StikSound)
+  -o, --output <path>          Exact pack directory, or .zip path when --zip is set
+  --zip                        Also write <name>.stikpack.zip
+  --recursive                  Walk subdirectories
+  --max-depth <1..8>           Maximum recursion depth (default: 4 when --recursive)
+  --limit <1..60>              Maximum accepted visuals (default: 30, hard cap: 60)
+  --continue                   Keep exporting remaining items on item errors (default: on)
+  --fail-fast                  Stop scheduling new items after the first item failure
+  --dry-run                    Print the resolved plan without writing files
+  --save-projects              Also write one .stiksound.zip per successful item
+  -f, --force                  Overwrite destination .zip when using --output <file.zip>
+  --json                       Print structured JSON to stdout`
 };
 
 function parseUnitInterval(raw: string | undefined, label: string): number | undefined {
@@ -199,6 +238,14 @@ function parsePositiveInt(raw: string | undefined, label: string): number | unde
     throw new CliInputError(`${label} must be a positive integer (got "${raw}").`);
   }
   return Number(raw.trim());
+}
+
+function parsePackAudioMode(raw: string | undefined): PackAudioMode | undefined {
+  if (raw === undefined) return undefined;
+  if (!isPackAudioMode(raw)) {
+    throw new CliInputError(`Unsupported --audio-mode "${raw}". Choose one of: ${PACK_AUDIO_MODES.join(", ")}.`);
+  }
+  return raw;
 }
 
 function formatMcpConfig(execPath: string, outputDir?: string): string {
@@ -328,6 +375,99 @@ export async function runCli(argv: readonly string[], options: RunCliOptions = {
       }
       io.stdout(values.json ? JSON.stringify(result.payload, null, 2) : formatProbeHuman(result.payload));
       return 0;
+    }
+
+    if (command === "pack") {
+      const { values, positionals } = parseOrThrow({
+        args: rest,
+        allowPositionals: true,
+        options: {
+          profile: { type: "string", short: "p" },
+          "audio-mode": { type: "string" },
+          audio: { type: "string", short: "a" },
+          url: { type: "string", short: "u" },
+          seed: { type: "string" },
+          start: { type: "string" },
+          end: { type: "string" },
+          trim: { type: "string" },
+          "max-duration": { type: "string", short: "d" },
+          volume: { type: "string" },
+          "crop-x": { type: "string" },
+          "crop-y": { type: "string" },
+          matte: { type: "string" },
+          bg: { type: "string" },
+          name: { type: "string", short: "n" },
+          output: { type: "string", short: "o" },
+          "output-dir": { type: "string" },
+          zip: { type: "boolean", default: false },
+          recursive: { type: "boolean", default: false },
+          "max-depth": { type: "string" },
+          limit: { type: "string" },
+          continue: { type: "boolean", default: true },
+          "fail-fast": { type: "boolean", default: false },
+          "dry-run": { type: "boolean", default: false },
+          "save-projects": { type: "boolean", default: false },
+          force: { type: "boolean", short: "f", default: false },
+          json: { type: "boolean", default: false },
+          text: { type: "string", short: "t" },
+          copy: { type: "boolean", default: false }
+        }
+      });
+
+      if (values.text !== undefined) {
+        throw new CliInputError("--text is not supported on pack. Use `stiksound create --text` instead.");
+      }
+      if (values.copy) {
+        throw new CliInputError("--copy is not supported on pack.");
+      }
+      if (values.matte && values.bg) {
+        throw new CliInputError("Pass either --matte or --bg, not both.");
+      }
+      const inputDir = positionals[0];
+      if (!inputDir) {
+        throw new CliInputError("Missing input directory. Usage: stiksound pack <input-dir> [options]");
+      }
+
+      const context = createServiceContext(options);
+      const commonOpts = {
+        inputDir,
+        profile: parseProfile(values.profile) ?? "standard-webp",
+        audioMode: parsePackAudioMode(values["audio-mode"]),
+        audioPath: values.audio,
+        myinstantsUrl: values.url,
+        seed: parsePositiveInt(values.seed, "--seed"),
+        recursive: Boolean(values.recursive),
+        maxDepth: parsePositiveInt(values["max-depth"], "--max-depth"),
+        limit: parsePositiveInt(values.limit, "--limit"),
+        name: values.name,
+        outputPath: values.output,
+        outputDir: values["output-dir"],
+        zip: Boolean(values.zip),
+        cropX: parseUnitInterval(values["crop-x"], "--crop-x"),
+        cropY: parseUnitInterval(values["crop-y"], "--crop-y")
+      };
+
+      if (values["dry-run"]) {
+        const plan = await planPack(context, commonOpts);
+        io.stdout(values.json ? JSON.stringify(plan.payload, null, 2) : formatPackPlanHuman(plan.payload));
+        return 0;
+      }
+
+      const result = await createPack(context, {
+        ...commonOpts,
+        startMs: values.start !== undefined ? parseTimeToMs(values.start, "--start") : undefined,
+        endMs: values.end !== undefined ? parseTimeToMs(values.end, "--end") : undefined,
+        trim: parseTrimMode(values.trim),
+        maxDurationS: parseMaxDuration(values["max-duration"]),
+        volume: parseUnitInterval(values.volume, "--volume"),
+        backgroundColor: values.matte ?? values.bg,
+        saveProjects: Boolean(values["save-projects"]),
+        failFast: Boolean(values["fail-fast"]) || !values.continue,
+        force: Boolean(values.force)
+      });
+
+      io.stdout(values.json ? JSON.stringify(result.payload, null, 2) : formatPackResultHuman(result.payload));
+      return result.payload.summary.failed > 0 ? 1 : 0;
     }
 
     if (command === "create") {

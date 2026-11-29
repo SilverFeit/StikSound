@@ -1,8 +1,16 @@
-import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { publishFile, readInputFile, resolveUserPath, writeExactFile } from "../src/files";
+import {
+  assertOutputOutsideInput,
+  publishFile,
+  readFilePrefix,
+  readInputFile,
+  reservePackDirectory,
+  resolveUserPath,
+  writeExactFile
+} from "../src/files";
 
 let dir: string;
 beforeEach(async () => {
@@ -71,5 +79,57 @@ describe("apps/cli file access", () => {
 
     await writeExactFile(target, new Uint8Array([30, 40]), true);
     expect([...(await readFile(target))]).toEqual([30, 40]);
+  });
+
+  it("assertOutputOutsideInput rejects same/nested output and allows sibling output", async () => {
+    const inputDir = path.join(dir, "input-pack");
+    const siblingDir = path.join(dir, "output-pack");
+    await mkdir(inputDir, { recursive: true });
+
+    await expect(assertOutputOutsideInput(inputDir, inputDir)).rejects.toThrowError(/cannot be inside/);
+    await expect(assertOutputOutsideInput(inputDir, path.join(inputDir, "sub", "out"))).rejects.toThrowError(
+      /cannot be inside/
+    );
+    await expect(assertOutputOutsideInput(inputDir, siblingDir)).resolves.toBeUndefined();
+  });
+
+  it("reservePackDirectory uses base name when missing or empty, and suffixes -2 when non-empty", async () => {
+    const parent = path.join(dir, "packs");
+    await mkdir(parent, { recursive: true });
+
+    // Missing -> uses base
+    expect(await reservePackDirectory(parent, "memes")).toBe(path.join(parent, "memes"));
+
+    // Existing empty dir -> reuses base
+    const emptyDir = path.join(parent, "empty-pack");
+    await mkdir(emptyDir, { recursive: true });
+    expect(await reservePackDirectory(parent, "empty-pack")).toBe(emptyDir);
+
+    // Existing non-empty dir -> returns -2
+    const busyDir = path.join(parent, "busy-pack");
+    await mkdir(busyDir, { recursive: true });
+    await writeFile(path.join(busyDir, "pack.json"), "{}");
+    expect(await reservePackDirectory(parent, "busy-pack")).toBe(path.join(parent, "busy-pack-2"));
+  });
+
+  it("readFilePrefix reads truncated, exact, and empty prefixes", async () => {
+    const largeFile = path.join(dir, "large.bin");
+    await writeFile(largeFile, new Uint8Array([1, 2, 3, 4, 5, 6]));
+    const trunc = await readFilePrefix(largeFile, 4);
+    expect(trunc.size).toBe(6);
+    expect(trunc.truncated).toBe(true);
+    expect([...trunc.bytes]).toEqual([1, 2, 3, 4]);
+
+    const full = await readFilePrefix(largeFile, 10);
+    expect(full.size).toBe(6);
+    expect(full.truncated).toBe(false);
+    expect([...full.bytes]).toEqual([1, 2, 3, 4, 5, 6]);
+
+    const emptyFile = path.join(dir, "empty.bin");
+    await writeFile(emptyFile, new Uint8Array());
+    const empty = await readFilePrefix(emptyFile, 10);
+    expect(empty.size).toBe(0);
+    expect(empty.truncated).toBe(false);
+    expect(empty.bytes.byteLength).toBe(0);
   });
 });

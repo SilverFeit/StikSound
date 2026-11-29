@@ -1,4 +1,4 @@
-import type { DoctorReport } from "./service";
+import type { DoctorReport, PackPlanPayload, PackResultPayload } from "./service";
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -134,6 +134,57 @@ export function formatDoctorHuman(report: DoctorReport): string {
   if (!report.ffmpeg.available || !report.ffprobe.available) {
     lines.push("");
     lines.push(`Install FFmpeg: ${report.install_hint}`);
+  }
+  return lines.join("\n");
+}
+
+export function formatPackPlanHuman(plan: PackPlanPayload): string {
+  const lines: string[] = [];
+  lines.push(`Plan:     ${plan.name} (${plan.profile})`);
+  lines.push(`Input:    ${plan.input_dir}`);
+  lines.push(`Output:   ${plan.output_dir}`);
+  lines.push(
+    `Audio:    ${plan.audio_mode_resolved} (requested ${plan.audio_mode_requested})${plan.seed !== undefined ? `  |  seed ${plan.seed}` : ""}`
+  );
+  lines.push(
+    `Summary:  export=${plan.summary.to_export}, fail=${plan.summary.failed}, skip=${plan.summary.skipped}, truncated=${plan.summary.truncated}`
+  );
+  for (const warning of plan.warnings) {
+    lines.push(`Warning:  ${warning}`);
+  }
+  for (const item of plan.items) {
+    const tag = item.action.toUpperCase().padEnd(6);
+    const detail = item.audio ? ` <- ${item.audio}` : item.code ? ` [${item.code}]` : "";
+    lines.push(`  ${tag} ${item.relativePath} (${item.role}/${item.kind ?? "-"}${detail})`);
+  }
+  return lines.join("\n");
+}
+
+export function formatPackResultHuman(pack: PackResultPayload): string {
+  const lines: string[] = [];
+  lines.push(`Pack:     ${pack.name} (${pack.profile})`);
+  lines.push(`Folder:   ${pack.pack_dir}`);
+  if (pack.zip_path) {
+    lines.push(`Zip:      ${pack.zip_path}`);
+  }
+  lines.push(
+    `Audio:    ${pack.audio_mode_resolved} (requested ${pack.audio_mode_requested})${pack.seed !== undefined ? `  |  seed ${pack.seed}` : ""}`
+  );
+  lines.push(
+    `Summary:  exported=${pack.summary.exported}, failed=${pack.summary.failed}, skipped=${pack.summary.skipped}, truncated=${pack.summary.truncated}`
+  );
+  for (const warning of pack.warnings) {
+    lines.push(`Warning:  ${warning}`);
+  }
+  for (const item of pack.items) {
+    if (item.status === "ok") {
+      lines.push(`  OK     ${item.output} (${formatBytes(item.bytes ?? 0)})`);
+    } else if (item.status === "failed") {
+      lines.push(`  FAIL   ${item.source} [${item.code ?? "failed"}] ${item.message ?? ""}`);
+    }
+  }
+  for (const note of pack.notes) {
+    lines.push(`Note:     ${note}`);
   }
   return lines.join("\n");
 }

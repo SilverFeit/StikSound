@@ -7,6 +7,8 @@ export interface ProbedStream {
   height: number;
   /** Clockwise display rotation in degrees, normalized to 0, 90, 180 or 270. */
   rotation: number;
+  /** True when the stream is embedded cover art (disposition.attached_pic === 1). */
+  attachedPic: boolean;
   sampleRate: number;
   channels: number;
   durationMs: number;
@@ -26,6 +28,7 @@ interface RawStream {
   channels?: number;
   duration?: string;
   tags?: { rotate?: string };
+  disposition?: { attached_pic?: number };
   side_data_list?: Array<{ rotation?: number | string }>;
 }
 
@@ -50,6 +53,7 @@ export function parseProbeJson(json: string): ProbedFile {
     width: stream.width ?? 0,
     height: stream.height ?? 0,
     rotation: normalizeRotation(stream),
+    attachedPic: stream.disposition?.attached_pic === 1,
     sampleRate: Number(stream.sample_rate) || 0,
     channels: stream.channels ?? 0,
     durationMs: secondsToMs(stream.duration)

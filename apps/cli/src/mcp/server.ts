@@ -2,27 +2,34 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import packageJson from "../../package.json";
+import { CliInputError } from "../errors";
 import {
   ENABLED_PROFILES,
+  PACK_AUDIO_MODES,
   TEXT_STICKER_STYLES,
+  createPack,
   createServiceContext,
   createSoundSticker,
   exportSavedProject,
+  planPack,
   probeMedia,
   runDoctor,
+  searchMemeGifs,
   searchSounds,
   type ServiceOptions
 } from "../service";
 import { guarded, jsonResult } from "./results";
 
-const INSTRUCTIONS = [
+export const MCP_INSTRUCTIONS = [
   "StikSound turns an image, GIF, short clip, or rendered text plus a sound into a square video or sticker file, entirely on this machine.",
-  "Prompt-only flow: when the user asks for a text sticker, pass `text` (and optional `text_style`, `text_color`, `background_color`, `transparent_background`) to create_sound_sticker with no `image_path` needed; if the user wants an illustration and you have an image generator, save it to disk and pass its absolute `image_path`.",
-  "When the user describes a sound instead of giving a local file or URL, call search_sounds first, pick the best matching result's `page_url`, and pass it as `myinstants_url` to create_sound_sticker (prefer `trim: \"loudest\"` if the user did not specify timestamps).",
+  "Prompt-only text flow: when the user asks for a text sticker, pass `text` (and optional `text_style`, `text_color`, `background_color`, `transparent_background`) to create_sound_sticker with no `image_path` needed.",
+  "Visual source default: if the user did not give a local image, call search_meme_gifs. Use their words as `query`. If they asked for a random meme or did not describe the picture, call it with `random: true` and pass the returned `path` to create_sound_sticker. Do not generate an image or a GIF with an image tool unless the user explicitly asks to draw or generate it with AI. After that explicit ask, save the generated file and pass its absolute path. Never do this to recover from a failed search. Show the GIF title and source page with the sticker.",
+  "Sound search: when the user describes a sound instead of giving a local file or URL, call search_sounds first, pick the best matching result's `page_url`, and pass it as `myinstants_url` to create_sound_sticker (prefer `trim: \"loudest\"` if the user did not specify timestamps).",
   "For existing local media, call probe_media on the image to check the crop and on the audio to find the loudest window before create_sound_sticker.",
+  "Bulk folder packs: to turn a folder of pictures or clips into stickers, call plan_sticker_pack first and show the counts and resolved pairing to the user. Call create_sticker_pack only after the user agrees, with `confirm: true`. Do not loop create_sound_sticker over a directory; create_sound_sticker remains the tool for one file or for `text`. Default profile is `standard-webp` (if the plan warns that audio files were ignored and the user wants sound, call again with a sound profile and `audio_mode: \"auto\"`). Explain the resolved pairing before confirm: one loose sound is shared by every picture (`shared`); several sounds pair only when the file stem matches in the same folder (`match`); a single picture and a single sound pair even when the names differ; files are never lined up by sort order; sound inside each clip is `embedded`. `roulette` is opt-in only when the user asks for a random soundtrack: with `seed`, the plan shows the pairs; without `seed`, pairs are chosen at export. If the plan's resolved mode is an error, or the user has not agreed to the pairs, do not call create_sticker_pack.",
   "All file paths must be absolute or start with ~/. The server cannot see files attached to the chat, only files on disk.",
-  "Outbound network access is restricted to myinstants.com over HTTPS; no other host is contacted.",
-  "No output is a WhatsApp sticker with sound: WhatsApp has no public format for one. Always relay the note returned with an export."
+  "Outbound network access is restricted to myinstants.com and pinned Tenor API/CDN hosts (tenor.googleapis.com, media.tenor.com, c.tenor.com, media1.tenor.com) over HTTPS; no other host is contacted.",
+  "No output is a WhatsApp sticker with sound: WhatsApp has no public format for one. Always relay the note returned with an export (and pack_dir / pack.json notes for packs)."
 ].join(" ");
 
 /** Builds the MCP server backed by the shared CLI headless services. */
@@ -30,7 +37,7 @@ export function createMcpServer(options: ServiceOptions = {}): McpServer {
   const context = createServiceContext({ ...options, allowRelativePaths: false });
   const server = new McpServer(
     { name: "stiksound", title: "StikSound", version: packageJson.version },
-    { instructions: INSTRUCTIONS }
+    { instructions: MCP_INSTRUCTIONS }
   );
 
   server.registerTool(
@@ -240,6 +247,176 @@ export function createMcpServer(options: ServiceOptions = {}): McpServer {
           includePreview: true
         });
         return jsonResult(result.payload, result.preview);
+      })
+  );
+
+  server.registerTool(
+    "search_meme_gifs",
+    {
+      title: "Search meme GIFs on Tenor",
+      description:
+        "Searches Tenor's free GIF catalog for reaction or meme GIFs. Use `pick: \"list\"` (default) to list candidates without writing files, or `pick: \"one\"` / `random: true` to download a verified GIF locally and return its absolute `path` for create_sound_sticker.",
+      inputSchema: {
+        query: z
+          .string()
+          .min(1)
+          .max(80)
+          .optional()
+          .describe('Reaction or meme words (1-80 chars). Omit only when `random` is true.'),
+        random: z
+          .boolean()
+          .optional()
+          .describe("Default false. When true and query is omitted, picks a random meme GIF from featured hits."),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(10)
+          .optional()
+          .describe("Maximum results to return (1 to 10, default 5). Ignored when pick is \"one\"."),
+        pick: z
+          .enum(["list", "one"])
+          .optional()
+          .describe('"list" (default) returns candidates; "one" downloads a single GIF locally and returns its path. random: true defaults pick to "one".'),
+        save_dir: z
+          .string()
+          .optional()
+          .describe("Absolute directory or ~/... for the downloaded GIF. Default ~/Downloads/StikSound/sources.")
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true }
+    },
+    (args) =>
+      guarded(async () => {
+        const result = await searchMemeGifs(context, {
+          query: args.query,
+          random: args.random,
+          limit: args.limit,
+          pick: args.pick,
+          saveDir: args.save_dir
+        });
+        return jsonResult(result.payload);
+      })
+  );
+
+  server.registerTool(
+    "plan_sticker_pack",
+    {
+      title: "Plan a bulk sticker pack from a folder",
+      description:
+        "Read-only dry run for a directory of images, GIFs, video clips, and optional audio files. Classifies files by header/ffprobe and shows the exact resolved pairing mode and item actions without writing anything.",
+      inputSchema: {
+        input_dir: z.string().describe("Absolute path or ~/... to an existing input directory."),
+        profile: z.enum(ENABLED_PROFILES).optional().describe("Default standard-webp."),
+        audio_mode: z
+          .enum(PACK_AUDIO_MODES)
+          .optional()
+          .describe('auto (default), none, shared, match, embedded, or roulette (only when the user asks for random pairing).'),
+        seed: z
+          .number()
+          .int()
+          .min(0)
+          .max(0xffffffff)
+          .optional()
+          .describe("Optional deterministic uint32 seed (only with roulette)."),
+        audio_path: z.string().optional().describe("Absolute path to a shared audio file (forces shared)."),
+        myinstants_url: z
+          .string()
+          .optional()
+          .describe("Shared MyInstants URL (forces shared; mutually exclusive with audio_path)."),
+        recursive: z.boolean().optional().describe("Walk subdirectories (default false)."),
+        max_depth: z.number().int().min(1).max(8).optional().describe("Maximum recursion depth (default 4, 1-8)."),
+        limit: z.number().int().min(1).max(60).optional().describe("Maximum accepted visuals (default 30, 1-60)."),
+        crop_x: z.number().min(0).max(1).optional().describe("Planned horizontal crop anchor (0 to 1)."),
+        crop_y: z.number().min(0).max(1).optional().describe("Planned vertical crop anchor (0 to 1).")
+      },
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false }
+    },
+    (args) =>
+      guarded(async () => {
+        const result = await planPack(context, {
+          inputDir: args.input_dir,
+          profile: args.profile,
+          audioMode: args.audio_mode,
+          seed: args.seed,
+          audioPath: args.audio_path,
+          myinstantsUrl: args.myinstants_url,
+          recursive: args.recursive,
+          maxDepth: args.max_depth,
+          limit: args.limit,
+          cropX: args.crop_x,
+          cropY: args.crop_y
+        });
+        return jsonResult(result.payload);
+      })
+  );
+
+  server.registerTool(
+    "create_sticker_pack",
+    {
+      title: "Create a bulk sticker pack from a folder",
+      description:
+        "Exports all planned visuals in a directory into a local sticker pack folder + pack.json (and optional .stikpack.zip). Requires confirm: true after calling plan_sticker_pack and getting user agreement.",
+      inputSchema: {
+        input_dir: z.string().describe("Absolute path or ~/... to an existing input directory."),
+        profile: z.enum(ENABLED_PROFILES).optional().describe("Default standard-webp."),
+        audio_mode: z.enum(PACK_AUDIO_MODES).optional().describe("auto (default), none, shared, match, embedded, or roulette."),
+        seed: z.number().int().min(0).max(0xffffffff).optional().describe("Optional deterministic uint32 seed (only with roulette)."),
+        audio_path: z.string().optional().describe("Absolute path to a shared audio file."),
+        myinstants_url: z.string().optional().describe("Shared MyInstants URL (mutually exclusive with audio_path)."),
+        recursive: z.boolean().optional().describe("Walk subdirectories (default false)."),
+        max_depth: z.number().int().min(1).max(8).optional().describe("Maximum recursion depth (default 4, 1-8)."),
+        limit: z.number().int().min(1).max(60).optional().describe("Maximum accepted visuals (default 30, 1-60)."),
+        crop_x: z.number().min(0).max(1).optional().describe("Horizontal 1:1 crop anchor (0 to 1)."),
+        crop_y: z.number().min(0).max(1).optional().describe("Vertical 1:1 crop anchor (0 to 1)."),
+        name: z.string().max(80).optional().describe("Pack name (default: input directory base name)."),
+        output_dir: z.string().optional().describe("Absolute parent directory or ~/... (default ~/Downloads/StikSound)."),
+        start_ms: z.number().int().min(0).optional().describe("Start of audio fragment in ms."),
+        end_ms: z.number().int().min(1).optional().describe("End of audio fragment in ms."),
+        trim: z.enum(["start", "loudest"]).optional().describe('Auto-trim strategy when start_ms/end_ms are omitted.'),
+        max_duration_s: z.union([z.literal(5), z.literal(10)]).optional().describe("Maximum duration 5 or 10 seconds (default 10)."),
+        volume: z.number().min(0).max(1).optional().describe("Audio gain (0 to 1)."),
+        background_color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional().describe("#RRGGBB matte for sound profiles."),
+        save_projects: z.boolean().optional().describe("Also save .stiksound.zip projects inside projects/ (default false)."),
+        zip: z.boolean().optional().describe("Also write <name>.stikpack.zip next to the pack folder (default false)."),
+        fail_fast: z.boolean().optional().describe("Stop scheduling new items after the first item failure (default false)."),
+        confirm: z
+          .boolean()
+          .describe("Must be true. Call plan_sticker_pack first and ask the user to confirm before passing confirm: true.")
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true }
+    },
+    (args) =>
+      guarded(async () => {
+        if (args.confirm !== true) {
+          throw new CliInputError(
+            "Call plan_sticker_pack first, show the resolved plan and pairing to the user, and call create_sticker_pack again with confirm: true after they agree."
+          );
+        }
+        const result = await createPack(context, {
+          inputDir: args.input_dir,
+          profile: args.profile,
+          audioMode: args.audio_mode,
+          seed: args.seed,
+          audioPath: args.audio_path,
+          myinstantsUrl: args.myinstants_url,
+          recursive: args.recursive,
+          maxDepth: args.max_depth,
+          limit: args.limit,
+          cropX: args.crop_x,
+          cropY: args.crop_y,
+          name: args.name,
+          outputDir: args.output_dir,
+          startMs: args.start_ms,
+          endMs: args.end_ms,
+          trim: args.trim,
+          maxDurationS: args.max_duration_s,
+          volume: args.volume,
+          backgroundColor: args.background_color,
+          saveProjects: args.save_projects,
+          zip: args.zip,
+          failFast: args.fail_fast
+        });
+        return jsonResult(result.payload);
       })
   );
 
