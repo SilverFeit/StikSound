@@ -5,6 +5,8 @@ export interface ExtractorToolStatus {
   source: string;
   path?: string | null;
   version?: string | null;
+  ffmpeg_available?: boolean;
+  ffmpeg_source?: string | null;
 }
 
 export interface VideoImportProgress {

@@ -278,12 +278,14 @@ pub async fn render_social_video_export(
                     Ok(_) => return Ok(()),
                     Err(err) => {
                         let _ = std::fs::remove_file(output_path);
-                        let is_fatal_spawn_or_timeout = matches!(
-                            &err,
-                            VideoEngineError::EncodeFailed(msg)
-                                if msg.starts_with("Failed to start ffmpeg")
+                        let is_fatal_spawn_or_timeout = match &err {
+                            VideoEngineError::FfmpegUnavailable(_) => true,
+                            VideoEngineError::EncodeFailed(msg) => {
+                                msg.starts_with("Failed to start ffmpeg")
                                     || msg == "ffmpeg timed out"
-                        );
+                            }
+                            _ => false,
+                        };
                         if is_fatal_spawn_or_timeout {
                             return Err(err);
                         }
@@ -373,13 +375,44 @@ fn find_binary_in_path_or_standard(binary_name: &str) -> Option<PathBuf> {
             }
         }
     }
+    #[cfg(windows)]
+    {
+        for dir in [
+            r"C:\ffmpeg\bin",
+            r"C:\Program Files\ffmpeg\bin",
+            r"C:\ProgramData\chocolatey\bin",
+        ] {
+            let candidate = Path::new(dir).join(binary_name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+        if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
+            let base = PathBuf::from(local_app_data);
+            for rel in [r"Microsoft\WinGet\Links", r"Programs\ffmpeg\bin"] {
+                let candidate = base.join(rel).join(binary_name);
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+        if let Some(user_profile) = std::env::var_os("USERPROFILE") {
+            let candidate = PathBuf::from(user_profile)
+                .join("scoop")
+                .join("shims")
+                .join(binary_name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
     None
 }
 
-/// Resolves `ffmpeg` and `ffprobe` binaries, checking `STIKSOUND_FFMPEG`/`STIKSOUND_FFPROBE`,
-/// sibling sidecar next to the current executable, `PATH`, and standard macOS/Unix locations
-/// (GUI `.app` bundles on macOS inherit a minimal `PATH` without `/opt/homebrew/bin`).
-pub fn resolve_ffmpeg_binaries() -> (PathBuf, PathBuf) {
+/// Resolves installed `ffmpeg` and `ffprobe` binaries, returning `Some` only when
+/// both executable files exist on disk (checking `STIKSOUND_FFMPEG`/`STIKSOUND_FFPROBE`,
+/// sibling sidecars next to the current executable, `PATH`, and standard OS locations).
+pub fn try_resolve_ffmpeg_binaries() -> Option<(PathBuf, PathBuf)> {
     let exe_suffix = if cfg!(windows) { ".exe" } else { "" };
     let ff_name = format!("ffmpeg{exe_suffix}");
     let fp_name = format!("ffprobe{exe_suffix}");
@@ -392,20 +425,39 @@ pub fn resolve_ffmpeg_binaries() -> (PathBuf, PathBuf) {
                 .map(|s| PathBuf::from(s.trim()))
                 .filter(|q| q.is_file())
                 .unwrap_or_else(|| p.with_file_name(&fp_name));
-            return (p, probe);
+            if probe.is_file() {
+                return Some((p, probe));
+            }
         }
     }
 
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
-            let sidecar_ff = dir.join(&ff_name);
-            let sidecar_fp = dir.join(&fp_name);
-            if sidecar_ff.is_file() && sidecar_fp.is_file() {
-                return (sidecar_ff, sidecar_fp);
+            for candidate_dir in [dir.to_path_buf(), dir.join("binaries")] {
+                let sidecar_ff = candidate_dir.join(&ff_name);
+                let sidecar_fp = candidate_dir.join(&fp_name);
+                if sidecar_ff.is_file() && sidecar_fp.is_file() {
+                    return Some((sidecar_ff, sidecar_fp));
+                }
             }
         }
     }
 
+    let ff = find_binary_in_path_or_standard(&ff_name)?;
+    let fp = find_binary_in_path_or_standard(&fp_name)?;
+    Some((ff, fp))
+}
+
+/// Resolves `ffmpeg` and `ffprobe` binaries, checking `STIKSOUND_FFMPEG`/`STIKSOUND_FFPROBE`,
+/// sibling sidecar next to the current executable, `PATH`, and standard macOS/Unix/Windows locations
+/// (GUI `.app` bundles on macOS inherit a minimal `PATH` without `/opt/homebrew/bin`).
+pub fn resolve_ffmpeg_binaries() -> (PathBuf, PathBuf) {
+    if let Some(found) = try_resolve_ffmpeg_binaries() {
+        return found;
+    }
+    let exe_suffix = if cfg!(windows) { ".exe" } else { "" };
+    let ff_name = format!("ffmpeg{exe_suffix}");
+    let fp_name = format!("ffprobe{exe_suffix}");
     let ff = find_binary_in_path_or_standard(&ff_name).unwrap_or_else(|| PathBuf::from(&ff_name));
     let fp = find_binary_in_path_or_standard(&fp_name).unwrap_or_else(|| PathBuf::from(&fp_name));
     (ff, fp)
@@ -432,7 +484,13 @@ async fn run_ffmpeg_capture(
     let output = tokio::time::timeout(Duration::from_secs(timeout_secs), cmd.output())
         .await
         .map_err(|_| VideoEngineError::EncodeFailed("ffmpeg timed out".to_string()))?
-        .map_err(|e| VideoEngineError::EncodeFailed(format!("Failed to start ffmpeg: {e}")))?;
+        .map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                VideoEngineError::FfmpegUnavailable(format!("ffmpeg binary not found: {e}"))
+            } else {
+                VideoEngineError::EncodeFailed(format!("Failed to start ffmpeg: {e}"))
+            }
+        })?;
 
     if !output.status.success() {
         let err = String::from_utf8_lossy(&output.stderr);

@@ -13,6 +13,10 @@ use crate::dns_guard::build_dns_pinned_client;
 use crate::error::SocialImportError;
 
 const MAX_TOOL_ARCHIVE_BYTES: usize = 90 * 1024 * 1024;
+const MAX_FFMPEG_ARCHIVE_BYTES: usize = 220 * 1024 * 1024;
+/// Official LGPLv2.1+ FFmpeg release channel (shared builds, user-replaceable DLLs).
+const FFMPEG_BUILDS_BASE_URL: &str =
+    "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/latest";
 /// Pinned official `yt-dlp` release tag so upstream extractor updates are deliberate and reproducible.
 pub const PINNED_YTDLP_VERSION: &str = "2026.11.23";
 const ALLOWED_TOOL_HOSTS: &[&str] = &[
@@ -44,6 +48,10 @@ pub struct ExtractorToolStatus {
     pub source: String, // "managed" | "system" | "missing"
     pub path: Option<String>,
     pub version: Option<String>,
+    #[serde(default)]
+    pub ffmpeg_available: bool,
+    #[serde(default)]
+    pub ffmpeg_source: Option<String>,
 }
 
 /// Computes lowercase hex SHA-256 of bytes.
@@ -179,6 +187,28 @@ impl ToolManager {
         self.tools_root.join("yt-dlp")
     }
 
+    pub fn managed_ffmpeg_dir(&self) -> PathBuf {
+        self.tools_root.join("ffmpeg")
+    }
+
+    pub fn managed_ffmpeg_binaries(&self) -> (PathBuf, PathBuf) {
+        let dir = self.managed_ffmpeg_dir();
+        if cfg!(target_os = "windows") {
+            (dir.join("ffmpeg.exe"), dir.join("ffprobe.exe"))
+        } else {
+            (dir.join("ffmpeg"), dir.join("ffprobe"))
+        }
+    }
+
+    pub fn resolve_managed_ffmpeg_binaries(&self) -> Option<(PathBuf, PathBuf)> {
+        let (ff, fp) = self.managed_ffmpeg_binaries();
+        if ff.is_file() && fp.is_file() {
+            Some((ff, fp))
+        } else {
+            None
+        }
+    }
+
     pub fn managed_ytdlp_binary(&self) -> PathBuf {
         let dir = self.managed_ytdlp_dir();
         if cfg!(target_os = "windows") {
@@ -220,17 +250,28 @@ impl ToolManager {
     }
 
     pub async fn status(&self) -> ExtractorToolStatus {
+        let managed_ffmpeg = self.resolve_managed_ffmpeg_binaries().is_some();
+        let ffmpeg_source = Some(if managed_ffmpeg { "managed" } else { "missing" }.to_string());
+
         let Some((bin, source)) = self.resolve_ytdlp_binary() else {
             return ExtractorToolStatus {
                 available: false,
                 source: "missing".to_string(),
                 path: None,
                 version: None,
+                ffmpeg_available: managed_ffmpeg,
+                ffmpeg_source,
             };
         };
 
-        let ver = Command::new(&bin)
-            .arg("--version")
+        let mut cmd = Command::new(&bin);
+        cmd.arg("--version");
+        #[cfg(windows)]
+        {
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        let ver = cmd
             .output()
             .await
             .ok()
@@ -243,6 +284,8 @@ impl ToolManager {
             source: source.to_string(),
             path: Some(bin.to_string_lossy().into_owned()),
             version: ver,
+            ffmpeg_available: managed_ffmpeg,
+            ffmpeg_source,
         }
     }
 
@@ -268,11 +311,17 @@ impl ToolManager {
         let asset_url =
             format!("https://github.com/yt-dlp/yt-dlp/releases/download/{version}/{asset_name}");
 
-        let sums_bytes = download_allowlisted_asset(&sums_url, 256 * 1024).await?;
+        let sums_bytes =
+            download_allowlisted_asset(&sums_url, 256 * 1024, Duration::from_secs(60)).await?;
         let sums_text = String::from_utf8(sums_bytes).map_err(|_| {
             SocialImportError::RemoteUnavailable("Invalid UTF-8 in SHA2-256SUMS".to_string())
         })?;
-        let archive_bytes = download_allowlisted_asset(&asset_url, MAX_TOOL_ARCHIVE_BYTES).await?;
+        let archive_bytes = download_allowlisted_asset(
+            &asset_url,
+            MAX_TOOL_ARCHIVE_BYTES,
+            Duration::from_secs(120),
+        )
+        .await?;
         verify_sha256_manifest(&sums_text, asset_name, &archive_bytes)?;
 
         let staging = self.tools_root.join(format!("yt-dlp-staging-{}", std::process::id()));
@@ -308,13 +357,81 @@ impl ToolManager {
 
         Ok(self.status().await)
     }
+
+    /// Opt-in download of official LGPLv2.1+ FFmpeg/FFprobe shared binaries on Windows,
+    /// verified via `checksums.sha256` from `FFmpeg-Builds/FFmpeg-Builds`.
+    pub async fn install_managed_ffmpeg(&self) -> Result<(PathBuf, PathBuf), SocialImportError> {
+        if !cfg!(target_os = "windows") {
+            return Err(SocialImportError::ExtractorUnavailable(
+                "Automatic FFmpeg download is currently supported on Windows; install FFmpeg via your system package manager or set STIKSOUND_FFMPEG"
+                    .to_string(),
+            ));
+        }
+
+        let asset_name = if cfg!(target_arch = "aarch64") {
+            "ffmpeg-master-latest-winarm64-lgpl-shared.zip"
+        } else {
+            "ffmpeg-master-latest-win64-lgpl-shared.zip"
+        };
+
+        let sums_url = format!("{FFMPEG_BUILDS_BASE_URL}/checksums.sha256");
+        let asset_url = format!("{FFMPEG_BUILDS_BASE_URL}/{asset_name}");
+
+        let sums_bytes =
+            download_allowlisted_asset(&sums_url, 256 * 1024, Duration::from_secs(60)).await?;
+        let sums_text = String::from_utf8(sums_bytes).map_err(|_| {
+            SocialImportError::RemoteUnavailable("Invalid UTF-8 in checksums.sha256".to_string())
+        })?;
+        let archive_bytes = download_allowlisted_asset(
+            &asset_url,
+            MAX_FFMPEG_ARCHIVE_BYTES,
+            Duration::from_secs(300),
+        )
+        .await?;
+        verify_sha256_manifest(&sums_text, asset_name, &archive_bytes)?;
+
+        let staging = self
+            .tools_root
+            .join(format!("ffmpeg-staging-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&staging);
+        fs::create_dir_all(&staging)
+            .map_err(|e| SocialImportError::Internal(format!("Create ffmpeg staging dir: {e}")))?;
+
+        extract_safe_ffmpeg_zip(&archive_bytes, &staging)?;
+
+        let final_dir = self.managed_ffmpeg_dir();
+        let backup_dir = self
+            .tools_root
+            .join(format!("ffmpeg-old-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&backup_dir);
+        if final_dir.exists() {
+            let _ = fs::rename(&final_dir, &backup_dir);
+        }
+        if let Err(e) = fs::rename(&staging, &final_dir) {
+            if backup_dir.exists() {
+                let _ = fs::rename(&backup_dir, &final_dir);
+            }
+            let _ = fs::remove_dir_all(&staging);
+            return Err(SocialImportError::Internal(format!(
+                "FFmpeg install swap failed: {e}"
+            )));
+        }
+        let _ = fs::remove_dir_all(&backup_dir);
+
+        self.resolve_managed_ffmpeg_binaries().ok_or_else(|| {
+            SocialImportError::Internal(
+                "FFmpeg installation completed without ffmpeg.exe/ffprobe.exe".to_string(),
+            )
+        })
+    }
 }
 
 async fn download_allowlisted_asset(
     initial_url: &str,
     max_bytes: usize,
+    timeout: Duration,
 ) -> Result<Vec<u8>, SocialImportError> {
-    let client = build_dns_pinned_client("StikSound/2.0", Duration::from_secs(90))
+    let client = build_dns_pinned_client("StikSound/2.0", timeout)
         .map_err(|e| SocialImportError::RemoteUnavailable(format!("HTTP client failed: {e}")))?;
     let mut current = Url::parse(initial_url)
         .map_err(|_| SocialImportError::UrlRejected("Malformed tool URL".to_string()))?;
@@ -425,6 +542,84 @@ fn extract_safe_tool_zip(zip_bytes: &[u8], dest: &Path) -> Result<(), SocialImpo
     Ok(())
 }
 
+/// Safely extracts only runtime binaries (`ffmpeg.exe`, `ffprobe.exe`, `*.dll`) and `LICENSE.txt`
+/// from an official LGPL FFmpeg shared zip archive flat into `dest`.
+fn extract_safe_ffmpeg_zip(zip_bytes: &[u8], dest: &Path) -> Result<(), SocialImportError> {
+    let mut archive = ZipArchive::new(Cursor::new(zip_bytes))
+        .map_err(|e| SocialImportError::Internal(format!("Invalid ffmpeg zip: {e}")))?;
+    let mut total_uncompressed: u64 = 0;
+    const MAX_FFMPEG_EXTRACTED_BYTES: u64 = 350 * 1024 * 1024;
+
+    for i in 0..archive.len() {
+        let mut entry = archive
+            .by_index(i)
+            .map_err(|e| SocialImportError::Internal(format!("FFmpeg zip entry read: {e}")))?;
+        if entry.is_dir() {
+            continue;
+        }
+        let rel = entry.name().to_string();
+        let rel_path = Path::new(&rel);
+        if rel_path.components().any(|c| {
+            matches!(
+                c,
+                Component::ParentDir | Component::RootDir | Component::Prefix(_)
+            )
+        }) {
+            return Err(SocialImportError::Internal(format!(
+                "Unsafe zip path in ffmpeg archive: {rel}"
+            )));
+        }
+
+        let normalized = rel.replace('\\', "/");
+        let segments: Vec<&str> = normalized.split('/').filter(|s| !s.is_empty()).collect();
+        let Some(&file_name) = segments.last() else {
+            continue;
+        };
+        let lower_name = file_name.to_ascii_lowercase();
+        let in_bin_dir = segments.len() >= 2
+            && segments[segments.len() - 2].eq_ignore_ascii_case("bin");
+        let is_top_or_nested_license = lower_name == "license.txt" && segments.len() <= 2;
+
+        let target_name = if (in_bin_dir || segments.len() == 1)
+            && (lower_name == "ffmpeg.exe"
+                || lower_name == "ffprobe.exe"
+                || lower_name.ends_with(".dll"))
+        {
+            file_name
+        } else if is_top_or_nested_license {
+            "LICENSE.txt"
+        } else {
+            continue;
+        };
+
+        let mut buf = Vec::new();
+        let mut limited = (&mut entry).take(MAX_FFMPEG_EXTRACTED_BYTES + 1);
+        limited
+            .read_to_end(&mut buf)
+            .map_err(|e| SocialImportError::Internal(format!("FFmpeg extract read: {e}")))?;
+        total_uncompressed = total_uncompressed.saturating_add(buf.len() as u64);
+        if total_uncompressed > MAX_FFMPEG_EXTRACTED_BYTES {
+            return Err(SocialImportError::FileTooLarge(
+                "FFmpeg archive expanded beyond 350 MiB limit".to_string(),
+            ));
+        }
+
+        let out_path = dest.join(target_name);
+        let mut out_file = fs::File::create(&out_path)
+            .map_err(|e| SocialImportError::Internal(format!("Create ffmpeg file: {e}")))?;
+        out_file
+            .write_all(&buf)
+            .map_err(|e| SocialImportError::Internal(format!("Write ffmpeg file: {e}")))?;
+    }
+
+    if !dest.join("ffmpeg.exe").is_file() || !dest.join("ffprobe.exe").is_file() {
+        return Err(SocialImportError::Internal(
+            "FFmpeg archive did not contain both ffmpeg.exe and ffprobe.exe".to_string(),
+        ));
+    }
+    Ok(())
+}
+
 fn find_on_path(binary_name: &str) -> Option<PathBuf> {
     if let Some(path_var) = std::env::var_os("PATH") {
         for dir in std::env::split_paths(&path_var) {
@@ -482,5 +677,56 @@ mod tests {
         let resolved = resolve_ytdlp_download_version();
         assert_eq!(resolved, PINNED_YTDLP_VERSION);
         assert!(resolved.chars().all(|c| c.is_ascii_digit() || c == '.'));
+    }
+
+    #[test]
+    fn extracts_only_runtime_files_from_ffmpeg_zip_and_rejects_traversal() {
+        let mut buf = Cursor::new(Vec::new());
+        {
+            let mut zw = zip::ZipWriter::new(&mut buf);
+            let opts = zip::write::SimpleFileOptions::default();
+            zw.start_file("ffmpeg-master-latest-win64-lgpl-shared/bin/ffmpeg.exe", opts).unwrap();
+            zw.write_all(b"fake-ffmpeg").unwrap();
+            zw.start_file("ffmpeg-master-latest-win64-lgpl-shared/bin/ffprobe.exe", opts).unwrap();
+            zw.write_all(b"fake-ffprobe").unwrap();
+            zw.start_file("ffmpeg-master-latest-win64-lgpl-shared/bin/avcodec-62.dll", opts).unwrap();
+            zw.write_all(b"fake-dll").unwrap();
+            zw.start_file("ffmpeg-master-latest-win64-lgpl-shared/bin/ffplay.exe", opts).unwrap();
+            zw.write_all(b"skip-me").unwrap();
+            zw.start_file("ffmpeg-master-latest-win64-lgpl-shared/doc/readme.html", opts).unwrap();
+            zw.write_all(b"skip-doc").unwrap();
+            zw.start_file("ffmpeg-master-latest-win64-lgpl-shared/LICENSE.txt", opts).unwrap();
+            zw.write_all(b"LGPLv2.1").unwrap();
+            zw.finish().unwrap();
+        }
+
+        let tmp = std::env::temp_dir().join(format!("stiksound_ffzip_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+
+        extract_safe_ffmpeg_zip(buf.get_ref(), &tmp).unwrap();
+        assert!(tmp.join("ffmpeg.exe").is_file());
+        assert!(tmp.join("ffprobe.exe").is_file());
+        assert!(tmp.join("avcodec-62.dll").is_file());
+        assert!(tmp.join("LICENSE.txt").is_file());
+        assert!(!tmp.join("ffplay.exe").exists());
+        assert!(!tmp.join("readme.html").exists());
+
+        let _ = fs::remove_dir_all(&tmp);
+
+        // Reject Zip Slip path traversal
+        let mut bad = Cursor::new(Vec::new());
+        {
+            let mut zw = zip::ZipWriter::new(&mut bad);
+            let opts = zip::write::SimpleFileOptions::default();
+            zw.start_file("../evil.dll", opts).unwrap();
+            zw.write_all(b"bad").unwrap();
+            zw.finish().unwrap();
+        }
+        let tmp_bad = std::env::temp_dir().join(format!("stiksound_ffzip_bad_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp_bad);
+        fs::create_dir_all(&tmp_bad).unwrap();
+        assert!(extract_safe_ffmpeg_zip(bad.get_ref(), &tmp_bad).is_err());
+        let _ = fs::remove_dir_all(&tmp_bad);
     }
 }

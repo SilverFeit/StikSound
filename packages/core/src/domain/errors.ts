@@ -11,6 +11,7 @@ export type StikSoundErrorCode =
   | "social-auth-required"
   | "import-cancelled"
   | "extractor-unavailable"
+  | "ffmpeg-unavailable"
   | "remote-unavailable"
   | "trim-out-of-range"
   | "sticker-too-large"
@@ -517,6 +518,44 @@ export const ERROR_CATALOG: Record<StikSoundErrorCode, Record<LocaleCode, Locali
     ar: {
       title: "محرك الروابط الاجتماعية الاختياري (yt-dlp) غير مثبّت بعد.",
       action: "ثبّته بنقرة واحدة من نافذة الاستيراد أو اختر ملف فيديو محلي."
+    }
+  },
+  "ffmpeg-unavailable": {
+    es: {
+      title: "Falta el motor de video (FFmpeg/FFprobe) en este equipo.",
+      action: "Pulsa Instalar arriba para descargarlo automáticamente o instala FFmpeg en tu sistema."
+    },
+    en: {
+      title: "The video engine (FFmpeg/FFprobe) is missing on this machine.",
+      action: "Click Install above to download it automatically, or install FFmpeg on your system."
+    },
+    pt: {
+      title: "O mecanismo de vídeo (FFmpeg/FFprobe) não está instalado neste computador.",
+      action: "Clique em Instalar acima para baixar automaticamente ou instale o FFmpeg no sistema."
+    },
+    fr: {
+      title: "Le moteur vidéo (FFmpeg/FFprobe) est introuvable sur cet ordinateur.",
+      action: "Cliquez sur Installer ci-dessus pour le télécharger automatiquement ou installez FFmpeg."
+    },
+    de: {
+      title: "Die Video-Engine (FFmpeg/FFprobe) fehlt auf diesem Computer.",
+      action: "Klicke oben auf Installieren, um sie automatisch herunterzuladen, oder installiere FFmpeg."
+    },
+    it: {
+      title: "Il motore video (FFmpeg/FFprobe) non è presente su questo computer.",
+      action: "Fai clic su Installa sopra per scaricarlo automaticamente oppure installa FFmpeg sul sistema."
+    },
+    ru: {
+      title: "Видеодвижок (FFmpeg/FFprobe) не найден на этом компьютере.",
+      action: "Нажмите «Установить» выше для автоматической загрузки или установите FFmpeg в систему."
+    },
+    zh: {
+      title: "此设备上缺少视频引擎（FFmpeg/FFprobe）。",
+      action: "请点击上方「安装」自动下载，或在系统中安装 FFmpeg。"
+    },
+    ar: {
+      title: "محرك الفيديو (FFmpeg/FFprobe) غير موجود على هذا الجهاز.",
+      action: "انقر على «تثبيت» أعلاه لتنزيله تلقائيًا، أو ثبّت FFmpeg على نظامك."
     }
   },
   "remote-unavailable": {

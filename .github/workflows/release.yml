@@ -56,10 +56,56 @@ jobs:
         run: |
           npm ci
           npm run build --workspace=@stiksound/desktop
+      - name: Stage LGPL FFmpeg & FFprobe sidecars for Windows installers
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $baseUrl = "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/latest"
+          $asset = "ffmpeg-master-latest-win64-lgpl-shared.zip"
+          $workDir = Join-Path $env:RUNNER_TEMP "stiksound-ffmpeg"
+          New-Item -ItemType Directory -Force -Path $workDir | Out-Null
+          $sumsPath = Join-Path $workDir "checksums.sha256"
+          $zipPath = Join-Path $workDir $asset
+          Invoke-WebRequest -Uri "$baseUrl/checksums.sha256" -OutFile $sumsPath
+          Invoke-WebRequest -Uri "$baseUrl/$asset" -OutFile $zipPath
+
+          $expectedHash = (Get-Content $sumsPath | ForEach-Object {
+            if ($_ -match '^([0-9a-fA-F]{64})\s+\*?(.+)$' -and $Matches[2].Trim() -eq $asset) {
+              $Matches[1].ToLowerInvariant()
+            }
+          } | Select-Object -First 1)
+          if (-not $expectedHash) {
+            throw "Missing SHA-256 entry for $asset in checksums.sha256"
+          }
+          $actualHash = (Get-FileHash -Algorithm SHA256 -Path $zipPath).Hash.ToLowerInvariant()
+          if ($actualHash -ne $expectedHash) {
+            throw "SHA-256 mismatch for ${asset}: expected $expectedHash, got $actualHash"
+          }
+
+          $extractDir = Join-Path $workDir "extracted"
+          Expand-Archive -Path $zipPath -DestinationPath $extractDir -Force
+          $rootFolder = Get-ChildItem -Path $extractDir -Directory | Select-Object -First 1
+          $binDir = Join-Path $rootFolder.FullName "bin"
+          $licenseFile = Join-Path $rootFolder.FullName "LICENSE.txt"
+
+          $targetDir = "apps/desktop/src-tauri/binaries"
+          New-Item -ItemType Directory -Force -Path $targetDir | Out-Null
+          Copy-Item (Join-Path $binDir "ffmpeg.exe") $targetDir
+          Copy-Item (Join-Path $binDir "ffprobe.exe") $targetDir
+          Get-ChildItem (Join-Path $binDir "*.dll") | Copy-Item -Destination $targetDir
+          if (Test-Path $licenseFile) {
+            Copy-Item $licenseFile (Join-Path $targetDir "LICENSE.txt")
+          }
+
+          & (Join-Path $targetDir "ffmpeg.exe") -version | Select-Object -First 2
+          & (Join-Path $targetDir "ffprobe.exe") -version | Select-Object -First 2
+
+          $cfgPath = Join-Path (Get-Location) "apps/desktop/src-tauri/tauri.bundle-ffmpeg.json"
+          [System.IO.File]::WriteAllText($cfgPath, '{"bundle":{"resources":["binaries/*"]}}')
       - name: Build Tauri Windows installers and executable
         shell: pwsh
         run: |
-          npx --workspace=@stiksound/desktop tauri build --bundles nsis,msi
+          npx --workspace=@stiksound/desktop tauri build --bundles nsis,msi --config src-tauri/tauri.bundle-ffmpeg.json
           $tag = "${{ github.ref_name }}"
           if (-not $tag.StartsWith("v")) { $tag = "${{ github.event.inputs.tag }}" }
           $ver = $tag.TrimStart("v")

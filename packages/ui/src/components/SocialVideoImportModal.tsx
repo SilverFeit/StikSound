@@ -128,13 +128,29 @@ export const SocialVideoImportModal: React.FC<SocialVideoImportModalProps> = ({
       if (
         rawMsg.includes("social-auth-required") ||
         rawMsg.includes("extractor-unavailable") ||
+        rawMsg.includes("ffmpeg-unavailable") ||
         rawMsg.includes("remote-unavailable") ||
         rawMsg.includes("unsupported-social-resource")
       ) {
         setHighlightFallback(true);
       }
       if (rawMsg.includes("extractor-unavailable")) {
-        setExtractorStatus({ available: false, source: "missing" });
+        setExtractorStatus((prev) => ({
+          available: false,
+          source: "missing",
+          ffmpeg_available: prev?.ffmpeg_available,
+          ffmpeg_source: prev?.ffmpeg_source
+        }));
+      }
+      if (rawMsg.includes("ffmpeg-unavailable")) {
+        setExtractorStatus((prev) => ({
+          available: prev?.available ?? true,
+          source: prev?.source ?? "managed",
+          path: prev?.path ?? null,
+          version: prev?.version ?? null,
+          ffmpeg_available: false,
+          ffmpeg_source: "missing"
+        }));
       }
       const localized = formatError(err, locale);
       setErrorText(`${localized.title} ${localized.action}`);
@@ -168,10 +184,25 @@ export const SocialVideoImportModal: React.FC<SocialVideoImportModalProps> = ({
     } catch (err) {
       setImporting(false);
       setProgress(null);
+      const rawMsg = String(err ?? "");
+      if (rawMsg.includes("ffmpeg-unavailable")) {
+        setExtractorStatus((prev) => ({
+          available: prev?.available ?? true,
+          source: prev?.source ?? "managed",
+          path: prev?.path ?? null,
+          version: prev?.version ?? null,
+          ffmpeg_available: false,
+          ffmpeg_source: "missing"
+        }));
+      }
       const localized = formatError(err, locale);
       setErrorText(`${localized.title} ${localized.action}`);
     }
   };
+
+  const needsToolInstall =
+    extractorStatus !== null &&
+    (!extractorStatus.available || extractorStatus.ffmpeg_available === false);
 
   return (
     <div
@@ -199,7 +230,7 @@ export const SocialVideoImportModal: React.FC<SocialVideoImportModalProps> = ({
           </button>
         </div>
 
-        {extractorStatus && !extractorStatus.available && (
+        {needsToolInstall && (
           <div className="stik-extractor-banner" data-testid="extractor-install-banner">
             <p className="stik-extractor-text">{labels.extractorMissing}</p>
             <button

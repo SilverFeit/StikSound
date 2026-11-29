@@ -25,7 +25,7 @@ use stiksound_social_import::{
 };
 use stiksound_video_engine::{
     analyze_video_file, extract_original_audio_wav, extract_rgba_frames_512,
-    render_social_video_export, resolve_ffmpeg_binaries, SocialVideoEditSpec, VideoAnalysis,
+    render_social_video_export, try_resolve_ffmpeg_binaries, SocialVideoEditSpec, VideoAnalysis,
     VideoContainerProfile,
 };
 use tauri::{ipc::Channel, Manager, State};
@@ -202,17 +202,56 @@ fn cmd_probe_audio(bytes: Vec<u8>) -> Result<AudioProbeInfo, String> {
     probe_audio(&bytes).map_err(|e| e.to_string())
 }
 
-fn resolve_ffmpeg_for_app(resource_dir: Option<&Path>) -> Result<(PathBuf, PathBuf), String> {
+fn resolve_ffmpeg_for_app_with_source(
+    resource_dir: Option<&Path>,
+    tool_mgr: &ToolManager,
+) -> Option<(PathBuf, PathBuf, &'static str)> {
+    let ff_name = if cfg!(target_os = "windows") { "ffmpeg.exe" } else { "ffmpeg" };
+    let fp_name = if cfg!(target_os = "windows") { "ffprobe.exe" } else { "ffprobe" };
+
+    // 1. Explicit user override (LGPL user-replaceability)
+    if let Ok(explicit) = std::env::var("STIKSOUND_FFMPEG") {
+        let p = PathBuf::from(explicit.trim());
+        if p.is_file() {
+            let probe = std::env::var("STIKSOUND_FFPROBE")
+                .ok()
+                .map(|s| PathBuf::from(s.trim()))
+                .filter(|q| q.is_file())
+                .unwrap_or_else(|| p.with_file_name(fp_name));
+            if probe.is_file() {
+                return Some((p, probe, "env"));
+            }
+        }
+    }
+
+    // 2. Bundled LGPL sidecars inside Tauri resource_dir/binaries/
     if let Some(dir) = resource_dir {
-        let ff_name = if cfg!(target_os = "windows") { "ffmpeg.exe" } else { "ffmpeg" };
-        let fp_name = if cfg!(target_os = "windows") { "ffprobe.exe" } else { "ffprobe" };
         let sidecar_ff = dir.join("binaries").join(ff_name);
         let sidecar_fp = dir.join("binaries").join(fp_name);
         if sidecar_ff.is_file() && sidecar_fp.is_file() {
-            return Ok((sidecar_ff, sidecar_fp));
+            return Some((sidecar_ff, sidecar_fp, "bundled"));
         }
     }
-    Ok(resolve_ffmpeg_binaries())
+
+    // 3. Managed opt-in LGPL installation under app_data_dir/tools/ffmpeg/
+    if let Some((ff, fp)) = tool_mgr.resolve_managed_ffmpeg_binaries() {
+        return Some((ff, fp, "managed"));
+    }
+
+    // 4. Executable-adjacent sidecar, PATH, or standard OS locations
+    try_resolve_ffmpeg_binaries().map(|(ff, fp)| (ff, fp, "system"))
+}
+
+fn resolve_ffmpeg_for_app(
+    resource_dir: Option<&Path>,
+    tool_mgr: &ToolManager,
+) -> Result<(PathBuf, PathBuf), String> {
+    resolve_ffmpeg_for_app_with_source(resource_dir, tool_mgr)
+        .map(|(ff, fp, _)| (ff, fp))
+        .ok_or_else(|| {
+            "ffmpeg-unavailable: FFmpeg/FFprobe binaries were not found. Click Install in the video import dialog or install FFmpeg on your system."
+                .to_string()
+        })
 }
 
 fn container_to_mime(container: &str) -> &'static str {
@@ -314,18 +353,43 @@ async fn finalize_imported_video_job(
 async fn cmd_extractor_status(
     state: State<'_, AppImportState>,
 ) -> Result<ExtractorToolStatus, String> {
-    Ok(state.tool_mgr.status().await)
+    let mut status = state.tool_mgr.status().await;
+    match resolve_ffmpeg_for_app_with_source(state.resource_dir.as_deref(), &state.tool_mgr) {
+        Some((_, _, src)) => {
+            status.ffmpeg_available = true;
+            status.ffmpeg_source = Some(src.to_string());
+        }
+        None => {
+            status.ffmpeg_available = false;
+            status.ffmpeg_source = Some("missing".to_string());
+        }
+    }
+    Ok(status)
 }
 
 #[tauri::command]
 async fn cmd_install_extractor(
     state: State<'_, AppImportState>,
 ) -> Result<ExtractorToolStatus, String> {
-    state
-        .tool_mgr
-        .install_managed_ytdlp()
-        .await
-        .map_err(|e| e.to_string())
+    let current = state.tool_mgr.status().await;
+    if !current.available {
+        state
+            .tool_mgr
+            .install_managed_ytdlp()
+            .await
+            .map_err(|e| e.to_string())?;
+    }
+
+    if resolve_ffmpeg_for_app_with_source(state.resource_dir.as_deref(), &state.tool_mgr).is_none()
+    {
+        state
+            .tool_mgr
+            .install_managed_ffmpeg()
+            .await
+            .map_err(|e| e.to_string())?;
+    }
+
+    cmd_extractor_status(state).await
 }
 
 #[tauri::command]
@@ -338,7 +402,8 @@ async fn cmd_import_social_video(
     let (ytdlp_bin, _) = state.tool_mgr.resolve_ytdlp_binary().ok_or_else(|| {
         "extractor-unavailable: Social video extractor (yt-dlp) is not installed yet".to_string()
     })?;
-    let (ffmpeg_bin, ffprobe_bin) = resolve_ffmpeg_for_app(state.resource_dir.as_deref())?;
+    let (ffmpeg_bin, ffprobe_bin) =
+        resolve_ffmpeg_for_app(state.resource_dir.as_deref(), &state.tool_mgr)?;
 
     let _permit = state
         .import_semaphore
@@ -431,7 +496,8 @@ async fn cmd_import_local_video_bytes(
         "unsupported-video: Unrecognized video container bytes (expected MP4, MOV, or WebM)"
             .to_string()
     })?;
-    let (ffmpeg_bin, ffprobe_bin) = resolve_ffmpeg_for_app(state.resource_dir.as_deref())?;
+    let (ffmpeg_bin, ffprobe_bin) =
+        resolve_ffmpeg_for_app(state.resource_dir.as_deref(), &state.tool_mgr)?;
 
     let workspace = state.workspace_mgr.create_job().map_err(|e| e.to_string())?;
     let source_path = workspace.source_dir.join(format!("source.{container}"));
@@ -482,7 +548,8 @@ async fn cmd_import_local_video_path(
     path: String,
     on_progress: Channel<ImportProgressEvent>,
 ) -> Result<ImportedVideoJobDto, String> {
-    let (ffmpeg_bin, ffprobe_bin) = resolve_ffmpeg_for_app(state.resource_dir.as_deref())?;
+    let (ffmpeg_bin, ffprobe_bin) =
+        resolve_ffmpeg_for_app(state.resource_dir.as_deref(), &state.tool_mgr)?;
     let workspace = state.workspace_mgr.create_job().map_err(|e| e.to_string())?;
     let job_id = workspace.job_id.clone();
     let cancel = Arc::new(AtomicBool::new(false));
@@ -663,7 +730,8 @@ async fn cmd_commit_video_sticker(
         return Err("trim-out-of-range: end_ms must exceed start_ms".to_string());
     }
     let duration_ms = req.end_ms - req.start_ms;
-    let (ffmpeg_bin, _) = resolve_ffmpeg_for_app(state.resource_dir.as_deref())?;
+    let (ffmpeg_bin, _) =
+        resolve_ffmpeg_for_app(state.resource_dir.as_deref(), &state.tool_mgr)?;
 
     let _ = job.workspace.persist_state(
         JobState::Processing,
@@ -769,7 +837,8 @@ async fn cmd_export_video_job(
         return Err("trim-out-of-range: end_ms must exceed start_ms".to_string());
     }
     let duration_ms = req.end_ms - req.start_ms;
-    let (ffmpeg_bin, _) = resolve_ffmpeg_for_app(state.resource_dir.as_deref())?;
+    let (ffmpeg_bin, _) =
+        resolve_ffmpeg_for_app(state.resource_dir.as_deref(), &state.tool_mgr)?;
 
     let audio_wav_bytes = prepare_synced_audio_wav(
         &ffmpeg_bin,

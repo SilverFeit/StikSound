@@ -373,4 +373,64 @@ describe("StikSound 2.0 Social Video Editor UI", () => {
     });
     expect(screen.getByTestId("social-local-fallback").className).toContain("highlighted");
   });
+
+  it("shows install banner and actionable FFmpeg error when yt-dlp exists but FFmpeg is missing", async () => {
+    const socialBridge: SocialVideoBridge = {
+      getExtractorStatus: vi.fn(async () => ({
+        available: true,
+        source: "managed",
+        ffmpeg_available: false,
+        ffmpeg_source: "missing"
+      })),
+      installExtractor: vi.fn(async () => ({
+        available: true,
+        source: "managed",
+        ffmpeg_available: true,
+        ffmpeg_source: "managed"
+      })),
+      importSocialUrl: vi.fn(async () => {
+        throw new Error("ffmpeg-unavailable: FFmpeg/FFprobe binaries were not found");
+      }),
+      importLocalVideo: vi.fn(async () => makeJob()),
+      cancelJob: vi.fn(async () => undefined),
+      cleanupAllJobs: vi.fn(async () => undefined),
+      commitSticker: vi.fn(async () => ({
+        webp_bytes: new Uint8Array(),
+        duration_ms: 1000,
+        audio_mode: "none" as const,
+        size_bytes: 100,
+        frame_count: 10
+      })),
+      exportVideo: vi.fn(async () => new Uint8Array())
+    };
+
+    render(
+      <StikSoundMinimalApp
+        engine={createMockEngine()}
+        shell={{ socialVideo: socialBridge, saveArtifact: async () => undefined }}
+        initialLocale="es"
+        checkForUpdate={false}
+      />
+    );
+
+    fireEvent.click(screen.getByTestId("open-social-video-btn"));
+    await waitFor(() => {
+      expect(screen.getByTestId("extractor-install-banner")).toBeTruthy();
+    });
+
+    fireEvent.change(screen.getByTestId("social-url-input"), {
+      target: { value: "https://www.instagram.com/p/DgJOnqEvMc1/" }
+    });
+    fireEvent.click(screen.getByTestId("social-url-submit-btn"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("social-import-error").textContent).toContain("FFmpeg/FFprobe");
+    });
+
+    fireEvent.click(screen.getByTestId("install-extractor-btn"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("extractor-install-banner")).toBeNull();
+    });
+    expect(socialBridge.installExtractor).toHaveBeenCalledTimes(1);
+  });
 });

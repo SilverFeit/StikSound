@@ -266,7 +266,13 @@ pub async fn analyze_video_file(
     let output = tokio::time::timeout(Duration::from_secs(15), cmd.output())
         .await
         .map_err(|_| VideoEngineError::UnsupportedVideo("ffprobe timed out".to_string()))?
-        .map_err(|e| VideoEngineError::UnsupportedVideo(format!("Failed to start ffprobe: {e}")))?;
+        .map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                VideoEngineError::FfmpegUnavailable(format!("ffprobe binary not found: {e}"))
+            } else {
+                VideoEngineError::UnsupportedVideo(format!("Failed to start ffprobe: {e}"))
+            }
+        })?;
 
     if !output.status.success() {
         let err = String::from_utf8_lossy(&output.stderr);
@@ -307,5 +313,18 @@ mod tests {
         assert!(!a.has_audio);
         assert_eq!(a.audio_streams_count, 0);
         assert_eq!(a.duration_ms, 8500);
+    }
+
+    #[tokio::test]
+    async fn missing_ffprobe_reports_ffmpeg_unavailable_not_unsupported_video() {
+        let missing = Path::new("stiksound-nonexistent-ffprobe-binary-xyz");
+        let err = analyze_video_file(missing, Path::new("dummy.mp4"))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, VideoEngineError::FfmpegUnavailable(_)),
+            "Expected FfmpegUnavailable, got: {err:?}"
+        );
+        assert!(err.to_string().starts_with("ffmpeg-unavailable:"));
     }
 }
