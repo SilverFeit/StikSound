@@ -87,9 +87,15 @@ jobs:
         if: matrix.os == 'windows-latest'
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
           cargo test -p stiksound-project-store
           cargo test -p stiksound-audio-engine
           cargo test -p stiksound-image-engine
           cargo test -p stiksound-video-engine
           cargo test -p stiksound-social-import
+          New-Item -ItemType Directory -Force -Path apps/desktop/dist | Out-Null
+          if (-not (Test-Path apps/desktop/dist/index.html)) {
+            Set-Content -Path apps/desktop/dist/index.html -Value '<!doctype html><html><body></body></html>' -Encoding utf8NoBOM
+          }
           cargo test -p stiksound-desktop --lib
