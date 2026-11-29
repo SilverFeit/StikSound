@@ -11,8 +11,9 @@ pub use probe::{
     MAX_VIDEO_FRAME_DIMENSION,
 };
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -91,8 +92,92 @@ pub fn preferred_h264_encoder() -> &'static str {
     }
 }
 
+/// Ordered MP4 video encoder candidates for the current platform, preferring
+/// OS-native/LGPL H.264 encoders and falling back to `libx264` / `mpeg4` when
+/// the installed FFmpeg build does not include the preferred encoder.
+pub fn preferred_h264_encoder_candidates() -> &'static [&'static str] {
+    if cfg!(target_os = "windows") {
+        &["h264_mf", "libx264", "libopenh264", "mpeg4"]
+    } else if cfg!(target_os = "macos") {
+        &["h264_videotoolbox", "libx264", "libopenh264", "mpeg4"]
+    } else {
+        &["libopenh264", "libx264", "mpeg4"]
+    }
+}
+
+/// Parses `ffmpeg -hide_banner -encoders` output into a set of available encoder names.
+pub fn parse_ffmpeg_encoders(text: &str) -> HashSet<String> {
+    let mut names = HashSet::new();
+    for line in text.lines() {
+        let trimmed = line.trim_start();
+        let mut parts = trimmed.split_whitespace();
+        let Some(flags) = parts.next() else {
+            continue;
+        };
+        let Some(name) = parts.next() else {
+            continue;
+        };
+        let mut chars = flags.chars();
+        let is_valid_flags = flags.len() == 6
+            && matches!(chars.next(), Some('V' | 'A' | 'S'))
+            && chars.all(|c| c.is_ascii_uppercase() || c == '.');
+        if is_valid_flags && name != "=" {
+            names.insert(name.to_string());
+        }
+    }
+    names
+}
+
+/// Filters platform MP4 video encoder candidates to those supported by `available`,
+/// preserving preference order.
+pub fn select_h264_encoders(available: &HashSet<String>) -> Vec<&'static str> {
+    preferred_h264_encoder_candidates()
+        .iter()
+        .copied()
+        .filter(|enc| available.contains(*enc))
+        .collect()
+}
+
+/// Picks the highest-priority MP4 video encoder available in `available`.
+pub fn pick_h264_encoder(available: &HashSet<String>) -> Option<&'static str> {
+    select_h264_encoders(available).into_iter().next()
+}
+
+fn detect_h264_encoders_sync(ffmpeg_bin: &Path) -> Vec<&'static str> {
+    let mut cmd = Command::new(ffmpeg_bin);
+    cmd.args(["-hide_banner", "-encoders"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+
+    if let Ok(output) = cmd.output() {
+        if output.status.success() {
+            let encoders = parse_ffmpeg_encoders(&String::from_utf8_lossy(&output.stdout));
+            let selected = select_h264_encoders(&encoders);
+            if !selected.is_empty() {
+                return selected;
+            }
+        }
+    }
+    preferred_h264_encoder_candidates().to_vec()
+}
+
 /// Builds a strictly structured FFmpeg argument list (zero shell string interpolation).
 pub fn build_ffmpeg_args(req: &VideoMuxRequest) -> Result<Vec<String>, VideoEngineError> {
+    build_ffmpeg_args_with_video_encoder(req, preferred_h264_encoder())
+}
+
+fn build_ffmpeg_args_with_video_encoder(
+    req: &VideoMuxRequest,
+    mp4_video_encoder: &str,
+) -> Result<Vec<String>, VideoEngineError> {
     if req.end_ms <= req.start_ms {
         return Err(VideoEngineError::TrimOutOfRange(
             "end_ms must exceed start_ms".to_string(),
@@ -153,7 +238,7 @@ pub fn build_ffmpeg_args(req: &VideoMuxRequest) -> Result<Vec<String>, VideoEngi
                 "-vf".to_string(),
                 vf,
                 "-c:v".to_string(),
-                preferred_h264_encoder().to_string(),
+                mp4_video_encoder.to_string(),
                 "-c:a".to_string(),
                 "aac".to_string(),
                 "-b:a".to_string(),
@@ -203,6 +288,28 @@ pub fn build_ffmpeg_args(req: &VideoMuxRequest) -> Result<Vec<String>, VideoEngi
 }
 
 pub fn run_ffmpeg_mux(ffmpeg_bin: &Path, req: &VideoMuxRequest) -> Result<(), VideoEngineError> {
+    if req.profile == VideoContainerProfile::VideoMp4 {
+        let candidates = detect_h264_encoders_sync(ffmpeg_bin);
+        let mut last_err = None;
+        for encoder in candidates {
+            let args = build_ffmpeg_args_with_video_encoder(req, encoder)?;
+            let status = Command::new(ffmpeg_bin)
+                .args(&args)
+                .status()
+                .map_err(|e| VideoEngineError::EncodeFailed(format!("Failed to start ffmpeg: {e}")))?;
+            if status.success() {
+                return Ok(());
+            }
+            let _ = std::fs::remove_file(&req.output_path);
+            last_err = Some(VideoEngineError::EncodeFailed(format!(
+                "ffmpeg ({encoder}) exited with status {status}"
+            )));
+        }
+        return Err(last_err.unwrap_or_else(|| {
+            VideoEngineError::EncodeFailed("No MP4 video encoder available".to_string())
+        }));
+    }
+
     let args = build_ffmpeg_args(req)?;
     let status = Command::new(ffmpeg_bin)
         .args(&args)
@@ -485,5 +592,46 @@ mod tests {
         assert_eq!(&avi[8..12], b"AVI ");
         assert!(avi.windows(4).any(|w| w == b"vids"));
         assert!(avi.windows(4).any(|w| w == b"auds"));
+    }
+
+    #[test]
+    fn parses_ffmpeg_encoders_and_falls_back_when_preferred_is_absent() {
+        let sample = [
+            "Encoders:",
+            " V..... = Video",
+            " A..... = Audio",
+            " S..... = Subtitle",
+            " ------",
+            " V....D libx264              libx264 H.264 / AVC / MPEG-4 AVC",
+            " V....D libvpx-vp9           libvpx VP9",
+            " V..... mpeg4                MPEG-4 part 2",
+            " A....D aac                  AAC (Advanced Audio Coding)",
+            " A....D libopus              libopus Opus",
+        ]
+        .join("\r\n");
+
+        let parsed = parse_ffmpeg_encoders(&sample);
+        assert!(parsed.contains("libx264"));
+        assert!(parsed.contains("libvpx-vp9"));
+        assert!(parsed.contains("mpeg4"));
+        assert!(parsed.contains("aac"));
+        assert!(parsed.contains("libopus"));
+        assert!(!parsed.contains("="));
+        assert!(!parsed.contains("libopenh264"));
+
+        // Matches Ubuntu apt ffmpeg where libopenh264/h264_mf/h264_videotoolbox are absent
+        assert_eq!(pick_h264_encoder(&parsed), Some("libx264"));
+        assert_eq!(select_h264_encoders(&parsed), vec!["libx264", "mpeg4"]);
+
+        // Prefers platform default first when both platform default and libx264 exist
+        let mut with_primary = parsed.clone();
+        with_primary.insert(preferred_h264_encoder().to_string());
+        let ordered = select_h264_encoders(&with_primary);
+        assert_eq!(ordered.first().copied(), Some(preferred_h264_encoder()));
+        assert!(ordered.contains(&"libx264"));
+
+        // Returns None when no MP4 video encoder is present
+        let vp9_only: HashSet<String> = ["libvpx-vp9".to_string()].into_iter().collect();
+        assert_eq!(pick_h264_encoder(&vp9_only), None);
     }
 }

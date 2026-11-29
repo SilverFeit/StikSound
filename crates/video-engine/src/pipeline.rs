@@ -7,8 +7,9 @@ use tokio::process::Command;
 
 use crate::probe::VideoAnalysis;
 use crate::{
-    preferred_h264_encoder, validate_matte_hex, VideoContainerProfile, VideoEngineError,
-    MAX_VIDEO_DURATION_MS, MIN_VIDEO_DURATION_MS, STICKER_PX,
+    parse_ffmpeg_encoders, preferred_h264_encoder_candidates, select_h264_encoders,
+    validate_matte_hex, VideoContainerProfile, VideoEngineError, MAX_VIDEO_DURATION_MS,
+    MIN_VIDEO_DURATION_MS, STICKER_PX,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -241,28 +242,58 @@ pub async fn render_social_video_export(
     match profile {
         VideoContainerProfile::VideoMp4 => {
             let _ = validate_matte_hex(&spec.matte_color_hex)?;
-            args.extend([
-                "-c:v".to_string(),
-                preferred_h264_encoder().to_string(),
-                "-b:v".to_string(),
-                "1500k".to_string(),
-                "-pix_fmt".to_string(),
-                "yuv420p".to_string(),
-                "-movflags".to_string(),
-                "+faststart".to_string(),
-            ]);
-            if audio_wav.is_some() {
-                args.extend([
-                    "-c:a".to_string(),
-                    "aac".to_string(),
-                    "-b:a".to_string(),
-                    "128k".to_string(),
-                    "-ar".to_string(),
-                    "48000".to_string(),
-                    "-ac".to_string(),
-                    "1".to_string(),
+            let candidates = detect_h264_encoders_async(ffmpeg_bin).await;
+            let mut last_err = None;
+            for encoder in candidates {
+                let mut mp4_args = args.clone();
+                mp4_args.extend([
+                    "-c:v".to_string(),
+                    encoder.to_string(),
+                    "-b:v".to_string(),
+                    "1500k".to_string(),
+                    "-pix_fmt".to_string(),
+                    "yuv420p".to_string(),
+                    "-movflags".to_string(),
+                    "+faststart".to_string(),
                 ]);
+                if audio_wav.is_some() {
+                    mp4_args.extend([
+                        "-c:a".to_string(),
+                        "aac".to_string(),
+                        "-b:a".to_string(),
+                        "128k".to_string(),
+                        "-ar".to_string(),
+                        "48000".to_string(),
+                        "-ac".to_string(),
+                        "1".to_string(),
+                    ]);
+                }
+                mp4_args.extend([
+                    "-t".to_string(),
+                    dur_sec.clone(),
+                    output_path.to_string_lossy().into_owned(),
+                ]);
+
+                match run_ffmpeg_capture(ffmpeg_bin, &mp4_args, 120).await {
+                    Ok(_) => return Ok(()),
+                    Err(err) => {
+                        let _ = std::fs::remove_file(output_path);
+                        let is_fatal_spawn_or_timeout = matches!(
+                            &err,
+                            VideoEngineError::EncodeFailed(msg)
+                                if msg.starts_with("Failed to start ffmpeg")
+                                    || msg == "ffmpeg timed out"
+                        );
+                        if is_fatal_spawn_or_timeout {
+                            return Err(err);
+                        }
+                        last_err = Some(err);
+                    }
+                }
             }
+            return Err(last_err.unwrap_or_else(|| {
+                VideoEngineError::EncodeFailed("No MP4 video encoder available".to_string())
+            }));
         }
         VideoContainerProfile::VideoWebmAlpha => {
             args.extend([
@@ -289,17 +320,28 @@ pub async fn render_social_video_export(
                     "1".to_string(),
                 ]);
             }
+            args.extend([
+                "-t".to_string(),
+                dur_sec,
+                output_path.to_string_lossy().into_owned(),
+            ]);
+
+            let _ = run_ffmpeg_capture(ffmpeg_bin, &args, 120).await?;
+            Ok(())
         }
     }
+}
 
-    args.extend([
-        "-t".to_string(),
-        dur_sec,
-        output_path.to_string_lossy().into_owned(),
-    ]);
-
-    let _ = run_ffmpeg_capture(ffmpeg_bin, &args, 120).await?;
-    Ok(())
+async fn detect_h264_encoders_async(ffmpeg_bin: &Path) -> Vec<&'static str> {
+    let args = vec!["-hide_banner".to_string(), "-encoders".to_string()];
+    if let Ok(stdout) = run_ffmpeg_capture(ffmpeg_bin, &args, 15).await {
+        let encoders = parse_ffmpeg_encoders(&String::from_utf8_lossy(&stdout));
+        let selected = select_h264_encoders(&encoders);
+        if !selected.is_empty() {
+            return selected;
+        }
+    }
+    preferred_h264_encoder_candidates().to_vec()
 }
 
 fn find_binary_in_path_or_standard(binary_name: &str) -> Option<PathBuf> {
