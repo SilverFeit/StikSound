@@ -441,4 +441,133 @@ describe("StikSoundMinimalApp UI", () => {
     expect(screen.queryByTestId("open-in-tab-btn")).toBeNull();
     expect(screen.queryByTestId("open-sidepanel-btn")).toBeNull();
   });
+
+  it("records from the microphone through the shell and imports the take", async () => {
+    const stop = vi.fn().mockResolvedValue({
+      bytes: new Uint8Array([0x52, 0x49, 0x46, 0x46, 36, 0, 0, 0, 0x57, 0x41, 0x56, 0x45]),
+      name: "mic-20261129-010000.wav"
+    });
+    const cancel = vi.fn();
+    const startAudioRecording = vi.fn().mockResolvedValue({ stop, cancel });
+
+    render(
+      <StikSoundMinimalApp
+        engine={createTestEngine()}
+        providers={[]}
+        shell={{ saveArtifact: vi.fn(), startAudioRecording }}
+        initialLocale="es"
+      />
+    );
+
+    fireEvent.click(screen.getByTestId("record-btn"));
+    await waitFor(() => expect(screen.getByTestId("record-stop-btn")).toBeTruthy());
+    expect(startAudioRecording).toHaveBeenCalledTimes(1);
+    expect((screen.getByTestId("audio-pick-btn") as HTMLButtonElement).disabled).toBe(true);
+
+    fireEvent.click(screen.getByTestId("record-stop-btn"));
+    await waitFor(() => expect(screen.getByTestId("duration-readout")).toBeTruthy());
+    expect(stop).toHaveBeenCalledTimes(1);
+    expect(cancel).not.toHaveBeenCalled();
+  });
+
+  it("explains how to allow the microphone when the permission is denied", async () => {
+    const startAudioRecording = vi
+      .fn()
+      .mockRejectedValue(new StikSoundError("microphone-denied", "Permission denied"));
+
+    render(
+      <StikSoundMinimalApp
+        engine={createTestEngine()}
+        providers={[]}
+        shell={{ saveArtifact: vi.fn(), startAudioRecording }}
+        initialLocale="es"
+      />
+    );
+
+    fireEvent.click(screen.getByTestId("record-btn"));
+    const banner = await screen.findByTestId("error-banner");
+    expect(banner.textContent).toContain("micrófono");
+    expect(banner.textContent).toContain("Ajustes");
+    expect(screen.getByTestId("record-btn")).toBeTruthy();
+  });
+
+  it("hides the record button when the shell cannot record", () => {
+    render(
+      <StikSoundMinimalApp
+        engine={createTestEngine()}
+        providers={[]}
+        shell={{ saveArtifact: vi.fn() }}
+        initialLocale="es"
+      />
+    );
+    expect(screen.queryByTestId("record-btn")).toBeNull();
+  });
+
+  it("opens camera capture modal when shell provides camera bridge and imports recorded sticker", async () => {
+    const stopTrack = vi.fn();
+    const fakeStream = { getTracks: () => [{ stop: stopTrack }] } as unknown as MediaStream;
+    const stopRec = vi.fn().mockResolvedValue({
+      bytes: new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      name: "cam-20261129-010000.png"
+    });
+    const cancelRec = vi.fn();
+    const camera = {
+      openStream: vi.fn().mockResolvedValue(fakeStream),
+      startRecording: vi.fn().mockReturnValue({ stop: stopRec, cancel: cancelRec }),
+      capturePhoto: vi.fn().mockResolvedValue({
+        bytes: new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+        name: "cam-photo.png"
+      })
+    };
+
+    render(
+      <StikSoundMinimalApp
+        engine={createTestEngine()}
+        providers={[]}
+        shell={{ saveArtifact: vi.fn(), camera }}
+        initialLocale="es"
+      />
+    );
+
+    expect(screen.getByTestId("open-camera-btn")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("stage-camera-btn"));
+    await waitFor(() => expect(screen.getByTestId("camera-capture-modal")).toBeTruthy());
+    await waitFor(() => expect((screen.getByTestId("camera-record-btn") as HTMLButtonElement).disabled).toBe(false));
+
+    fireEvent.click(screen.getByTestId("camera-record-btn"));
+    await waitFor(() => expect(screen.getByTestId("camera-stop-btn")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("camera-stop-btn"));
+
+    await waitFor(() => expect(screen.queryByTestId("camera-capture-modal")).toBeNull());
+    await waitFor(() => expect(screen.getByTestId("resolution-pill")).toBeTruthy());
+    expect(stopRec).toHaveBeenCalledTimes(1);
+    expect(stopTrack).toHaveBeenCalled();
+  });
+
+  it("explains desktop-only social URL import cleanly when pasting/submitting Instagram or TikTok links in Web or Extension", async () => {
+    const resolveSpy = vi.fn();
+    const provider: SoundProvider = {
+      id: "myinstants",
+      canResolve: () => true,
+      resolve: resolveSpy
+    };
+
+    render(
+      <StikSoundMinimalApp
+        engine={createTestEngine()}
+        providers={[provider]}
+        shell={{ saveArtifact: vi.fn() }}
+        initialLocale="es"
+      />
+    );
+
+    const urlInput = screen.getByTestId("myinstants-url-input");
+    fireEvent.change(urlInput, { target: { value: "https://www.instagram.com/reel/C1234567890/" } });
+    fireEvent.submit(urlInput.closest("form")!);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("error-banner").textContent).toContain("app de escritorio")
+    );
+    expect(resolveSpy).not.toHaveBeenCalled();
+  });
 });

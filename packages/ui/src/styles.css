@@ -1072,3 +1072,126 @@ textarea {
   flex: 1;
   accent-color: var(--accent);
 }
+
+/* ===== Microphone Recording (SDD-P2-01) & Camera Sticker Capture ===== */
+
+.stik-audio-empty-form.stik-has-record {
+  flex-wrap: wrap;
+}
+
+.stik-audio-empty-form.stik-has-record .stik-url-input {
+  flex: 1 1 100%;
+}
+
+.stik-record-btn {
+  white-space: nowrap;
+}
+
+.stik-record-btn.stik-recording {
+  background: #d93848;
+  color: #ffffff;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  animation: stik-rec-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes stik-rec-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(217, 56, 72, 0.55);
+  }
+  50% {
+    box-shadow: 0 0 0 6px rgba(217, 56, 72, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stik-record-btn.stik-recording {
+    animation: none;
+  }
+}
+
+.stik-camera-trigger {
+  border-color: rgba(37, 211, 102, 0.45);
+}
+
+.stik-stage-camera-btn {
+  margin-top: 10px;
+  border: 1px solid rgba(37, 211, 102, 0.55);
+  background: rgba(37, 211, 102, 0.14);
+  color: #dcfce7;
+  font-weight: 600;
+}
+
+.stik-camera-modal {
+  max-width: 390px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.stik-camera-viewport {
+  position: relative;
+  width: 100%;
+  max-width: 280px;
+  aspect-ratio: 1 / 1;
+  margin: 0 auto;
+  border-radius: 14px;
+  overflow: hidden;
+  background: #000;
+  border: 1.5px solid var(--border);
+}
+
+.stik-camera-video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.stik-camera-video.mirrored {
+  transform: scaleX(-1);
+}
+
+.stik-camera-timer {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  background: rgba(217, 56, 72, 0.9);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  padding: 3px 8px;
+  border-radius: 999px;
+}
+
+.stik-camera-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.stik-camera-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.stik-camera-fallback {
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+  display: flex;
+  justify-content: center;
+}
+
+.stik-ephemeral-note {
+  margin: 4px 0 0;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--muted);
+  text-align: center;
+}

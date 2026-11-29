@@ -5,6 +5,7 @@ export * from "./components/SocialVideoImportModal";
 export * from "./components/SquareCropStage";
 export * from "./components/VideoTrimTimeline";
 export * from "./components/AudioModeSelector";
+export * from "./components/CameraCaptureModal";
 export * from "./update-checker";
 export {
   TimelineTrimBar as Timeline5sBar,

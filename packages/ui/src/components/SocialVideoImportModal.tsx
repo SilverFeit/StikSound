@@ -21,6 +21,7 @@ export interface SocialVideoImportModalLabels {
   installingExtractor: string;
   analyzingVideo: string;
   platformDetected: string;
+  ephemeralNotice?: string;
 }
 
 export interface SocialVideoImportModalProps {
@@ -304,6 +305,12 @@ export const SocialVideoImportModal: React.FC<SocialVideoImportModalProps> = ({
             {labels.localFallbackBtn}
           </button>
         </div>
+
+        {labels.ephemeralNotice && (
+          <p className="stik-ephemeral-note" data-testid="social-ephemeral-note">
+            {labels.ephemeralNotice}
+          </p>
+        )}
       </div>
     </div>
   );

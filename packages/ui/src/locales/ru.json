@@ -62,7 +62,9 @@
   "socialCancelBtn": "Отмена",
   "socialLocalFallbackBtn": "Импортировать локальное видео (.mp4 / .mov / .webm)",
   "socialLocalFallbackHint": "Или выберите видеофайл на компьютере:",
-  "socialExtractorMissing": "Публичный загрузчик видео (yt-dlp) еще не установлен. Установите его локально (проверка SHA-256, без входа и cookies).",
+  "socialExtractorMissing": "Публичный загрузчик видео (yt-dlp) — отдельный необязательный внешний инструмент (бинарный файл GPLv3, проверка SHA-256, без входа и cookies). Установите его или импортируйте локальный файл ниже.",
+  "socialUrlDesktopOnly": "Ссылки Instagram и TikTok работают только в настольном приложении StikSound. Здесь скачайте видео и импортируйте локальный файл (.mp4 / .mov / .webm).",
+  "socialEphemeralNotice": "Примечание: скачанное видео временное и удаляется при закрытии или сбросе; проект сохраняет готовый стикер, а не исходное видео по ссылке.",
   "socialInstallExtractorBtn": "Установить загрузчик",
   "socialInstallingExtractor": "Установка загрузчика...",
   "socialAnalyzingVideo": "Анализ видео...",
@@ -81,5 +83,16 @@
   "videoStepForward": "Следующий кадр",
   "downloadFmtAnimatedWebp": "Анимированный WebP-стикер (WhatsApp · 512×512 · ≤500 КБ)",
   "exportSuccessAnimatedWebp": "Анимированный WebP-стикер сохранен (512×512, ≤500 КБ).",
-  "bundleDisabledNoAudio": "Добавьте или восстановите звук для экспорта пакета"
+  "bundleDisabledNoAudio": "Добавьте или восстановите звук для экспорта пакета",
+  "recordBtn": "🎙 Запись",
+  "stopRecordBtn": "Остановить запись",
+  "cameraBtn": "📷 Камера",
+  "cameraModalTitle": "Снять стикер на камеру",
+  "cameraRecordBtn": "● Снять видео",
+  "cameraStopBtn": "■ Стоп",
+  "cameraPhotoBtn": "📸 Фото",
+  "cameraFlipBtn": "Переключить камеру",
+  "cameraMicOn": "Микр: Вкл",
+  "cameraMicOff": "Микр: Выкл",
+  "cameraNativeFallbackBtn": "Открыть камеру устройства"
 }

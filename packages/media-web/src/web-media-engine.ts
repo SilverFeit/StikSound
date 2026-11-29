@@ -21,6 +21,7 @@ import { unzipSync, zipSync } from "fflate";
 import { Muxer as Mp4Muxer, ArrayBufferTarget as Mp4Target } from "mp4-muxer";
 import { Muxer as WebmMuxer, ArrayBufferTarget as WebmTarget } from "webm-muxer";
 import { computePeaksFromFloat32, decodeWavToMonoFloat32, encodeWavBytes, trimPcmSamples } from "./audio-utils";
+import { encodePcmToOggOpus } from "./ogg-opus-muxer";
 import { decodeGifFramesRgba, type DecodedGifFrame } from "./gif-decoder";
 import {
   gifFrameDelayMs,
@@ -335,7 +336,11 @@ export class WebMediaEngine implements MediaEngine {
   }
 
   public async encodeOpus(pcm: PcmMono48k): Promise<Uint8Array> {
-    // Portable PCM WAV fallback stored in the sound bundle so browsers/WebViews without WebCodecs AudioEncoder still succeed.
+    const ogg = await encodePcmToOggOpus(pcm);
+    if (ogg) {
+      return ogg;
+    }
+    // Fallback for headless test environments/WebViews without WebCodecs Opus AudioEncoder
     return encodeWavBytes(pcm);
   }
 

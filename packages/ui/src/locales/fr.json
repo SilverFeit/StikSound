@@ -62,7 +62,9 @@
   "socialCancelBtn": "Annuler",
   "socialLocalFallbackBtn": "Importer une vidéo locale (.mp4 / .mov / .webm)",
   "socialLocalFallbackHint": "Ou choisissez un fichier vidéo sur votre ordinateur :",
-  "socialExtractorMissing": "L'extracteur vidéo public (yt-dlp) n'est pas encore installé. Installez-le localement (vérifié SHA-256, sans connexion ni cookies).",
+  "socialExtractorMissing": "L'extracteur vidéo public (yt-dlp) est un outil externe optionnel séparé (binaire GPLv3, vérifié SHA-256, sans connexion ni cookies). Installez-le ou importez un fichier local ci-dessous.",
+  "socialUrlDesktopOnly": "Les liens Instagram et TikTok fonctionnent uniquement dans l'application de bureau StikSound. Ici, téléchargez la vidéo et importez le fichier local (.mp4 / .mov / .webm).",
+  "socialEphemeralNotice": "Note : la vidéo téléchargée est temporaire et supprimée à la fermeture ou réinitialisation ; le projet conserve le sticker généré, pas la vidéo source.",
   "socialInstallExtractorBtn": "Installer l'extracteur",
   "socialInstallingExtractor": "Installation de l'extracteur...",
   "socialAnalyzingVideo": "Analyse de la vidéo...",
@@ -81,5 +83,16 @@
   "videoStepForward": "Image suivante",
   "downloadFmtAnimatedWebp": "Autocollant WebP Animé (WhatsApp · 512×512 · ≤500 Ko)",
   "exportSuccessAnimatedWebp": "Autocollant WebP animé enregistré (512×512, ≤500 Ko).",
-  "bundleDisabledNoAudio": "Ajoutez ou restaurez un audio pour exporter le pack"
+  "bundleDisabledNoAudio": "Ajoutez ou restaurez un audio pour exporter le pack",
+  "recordBtn": "🎙 Enregistrer",
+  "stopRecordBtn": "Arrêter l'enregistrement",
+  "cameraBtn": "📷 Caméra",
+  "cameraModalTitle": "Filmer un sticker avec la caméra",
+  "cameraRecordBtn": "● Filmer",
+  "cameraStopBtn": "■ Arrêter",
+  "cameraPhotoBtn": "📸 Photo",
+  "cameraFlipBtn": "Changer de caméra",
+  "cameraMicOn": "Micro : Oui",
+  "cameraMicOff": "Micro : Non",
+  "cameraNativeFallbackBtn": "Ouvrir l'appareil photo"
 }

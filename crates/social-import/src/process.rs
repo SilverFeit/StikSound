@@ -13,11 +13,30 @@ use crate::dns_guard::build_dns_pinned_client;
 use crate::error::SocialImportError;
 
 const MAX_TOOL_ARCHIVE_BYTES: usize = 90 * 1024 * 1024;
+/// Pinned official `yt-dlp` release tag so upstream extractor updates are deliberate and reproducible.
+pub const PINNED_YTDLP_VERSION: &str = "2026.11.23";
 const ALLOWED_TOOL_HOSTS: &[&str] = &[
     "github.com",
     "objects.githubusercontent.com",
     "release-assets.githubusercontent.com",
 ];
+
+/// Resolves the `yt-dlp` release version to install, honoring `STIKSOUND_YTDLP_VERSION`
+/// when formatted strictly as a dotted numeric release tag (e.g. `2026.11.23`).
+pub fn resolve_ytdlp_download_version() -> String {
+    if let Ok(raw) = std::env::var("STIKSOUND_YTDLP_VERSION") {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty()
+            && trimmed.len() <= 32
+            && trimmed.chars().all(|c| c.is_ascii_digit() || c == '.')
+            && !trimmed.starts_with('.')
+            && !trimmed.ends_with('.')
+        {
+            return trimmed.to_string();
+        }
+    }
+    PINNED_YTDLP_VERSION.to_string()
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ExtractorToolStatus {
@@ -243,11 +262,13 @@ impl ToolManager {
             "yt-dlp_linux.zip"
         };
 
-        let sums_url = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/SHA2-256SUMS";
+        let version = resolve_ytdlp_download_version();
+        let sums_url =
+            format!("https://github.com/yt-dlp/yt-dlp/releases/download/{version}/SHA2-256SUMS");
         let asset_url =
-            format!("https://github.com/yt-dlp/yt-dlp/releases/latest/download/{asset_name}");
+            format!("https://github.com/yt-dlp/yt-dlp/releases/download/{version}/{asset_name}");
 
-        let sums_bytes = download_allowlisted_asset(sums_url, 256 * 1024).await?;
+        let sums_bytes = download_allowlisted_asset(&sums_url, 256 * 1024).await?;
         let sums_text = String::from_utf8(sums_bytes).map_err(|_| {
             SocialImportError::RemoteUnavailable("Invalid UTF-8 in SHA2-256SUMS".to_string())
         })?;
@@ -405,11 +426,27 @@ fn extract_safe_tool_zip(zip_bytes: &[u8], dest: &Path) -> Result<(), SocialImpo
 }
 
 fn find_on_path(binary_name: &str) -> Option<PathBuf> {
-    let path_var = std::env::var_os("PATH")?;
-    for dir in std::env::split_paths(&path_var) {
-        let candidate = dir.join(binary_name);
-        if candidate.is_file() {
-            return Some(candidate);
+    if let Some(path_var) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            let candidate = dir.join(binary_name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    #[cfg(unix)]
+    {
+        for dir in ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"] {
+            let candidate = Path::new(dir).join(binary_name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+        if let Some(home) = std::env::var_os("HOME") {
+            let candidate = PathBuf::from(home).join(".local/bin").join(binary_name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
         }
     }
     None
@@ -438,5 +475,12 @@ mod tests {
         assert!(!cleaned.contains("sessionid=12345"));
         assert!(cleaned.contains("[REDACTED]"));
         assert!(cleaned.contains("https://www.instagram.com/reel/abc/"));
+    }
+
+    #[test]
+    fn resolves_pinned_ytdlp_version_by_default() {
+        let resolved = resolve_ytdlp_download_version();
+        assert_eq!(resolved, PINNED_YTDLP_VERSION);
+        assert!(resolved.chars().all(|c| c.is_ascii_digit() || c == '.'));
     }
 }

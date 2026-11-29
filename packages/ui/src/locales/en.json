@@ -62,7 +62,9 @@
   "socialCancelBtn": "Cancel",
   "socialLocalFallbackBtn": "Import local video (.mp4 / .mov / .webm)",
   "socialLocalFallbackHint": "Or pick a video file already on your computer:",
-  "socialExtractorMissing": "Public video extractor (yt-dlp) is not installed yet. Install it locally (SHA-256 verified, no login or cookies).",
+  "socialExtractorMissing": "The public video extractor (yt-dlp) is an optional separate external tool (GPLv3 binary, SHA-256 verified, no login or cookies). Install it or import a local video file below.",
+  "socialUrlDesktopOnly": "Instagram and TikTok links require the StikSound Desktop app. Here, download the video and import the local file (.mp4 / .mov / .webm).",
+  "socialEphemeralNotice": "Note: the downloaded source video is temporary and deleted on close or reset; saved projects store the generated sticker, not the original URL video.",
   "socialInstallExtractorBtn": "Install extractor",
   "socialInstallingExtractor": "Installing extractor...",
   "socialAnalyzingVideo": "Analyzing video...",
@@ -81,5 +83,16 @@
   "videoStepForward": "Next frame",
   "downloadFmtAnimatedWebp": "Animated WebP Sticker (WhatsApp · 512×512 · ≤500 KB)",
   "exportSuccessAnimatedWebp": "Animated WebP sticker saved (512×512, ≤500 KB).",
-  "bundleDisabledNoAudio": "Add or restore audio to export a Sound Bundle"
+  "bundleDisabledNoAudio": "Add or restore audio to export a Sound Bundle",
+  "recordBtn": "🎙 Record",
+  "stopRecordBtn": "Stop recording",
+  "cameraBtn": "📷 Camera",
+  "cameraModalTitle": "Record sticker with camera",
+  "cameraRecordBtn": "● Record video",
+  "cameraStopBtn": "■ Stop",
+  "cameraPhotoBtn": "📸 Photo",
+  "cameraFlipBtn": "Flip camera",
+  "cameraMicOn": "Mic: On",
+  "cameraMicOff": "Mic: Off",
+  "cameraNativeFallbackBtn": "Open device camera"
 }

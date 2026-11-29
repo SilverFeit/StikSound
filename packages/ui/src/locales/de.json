@@ -62,7 +62,9 @@
   "socialCancelBtn": "Abbrechen",
   "socialLocalFallbackBtn": "Lokales Video importieren (.mp4 / .mov / .webm)",
   "socialLocalFallbackHint": "Oder wähle eine Videodatei von deinem Computer:",
-  "socialExtractorMissing": "Der öffentliche Video-Extraktor (yt-dlp) ist noch nicht installiert. Lokal installieren (SHA-256-geprüft, ohne Login oder Cookies).",
+  "socialExtractorMissing": "Der öffentliche Video-Extraktor (yt-dlp) ist ein optionales separates externes Tool (GPLv3-Binärdatei, SHA-256-geprüft, ohne Login oder Cookies). Installiere ihn oder importiere unten eine lokale Datei.",
+  "socialUrlDesktopOnly": "Instagram- und TikTok-Links funktionieren nur in der StikSound-Desktop-App. Lade das Video hier zuerst herunter und importiere die lokale Datei (.mp4 / .mov / .webm).",
+  "socialEphemeralNotice": "Hinweis: Das heruntergeladene Video ist temporär und wird beim Schließen oder Zurücksetzen gelöscht; gespeicherte Projekte enthalten den erzeugten Sticker, nicht das Originalvideo.",
   "socialInstallExtractorBtn": "Extraktor installieren",
   "socialInstallingExtractor": "Installiere Extraktor...",
   "socialAnalyzingVideo": "Video wird analysiert...",
@@ -81,5 +83,16 @@
   "videoStepForward": "Nächstes Bild",
   "downloadFmtAnimatedWebp": "Animierter WebP-Sticker (WhatsApp · 512×512 · ≤500 KB)",
   "exportSuccessAnimatedWebp": "Animierter WebP-Sticker gespeichert (512×512, ≤500 KB).",
-  "bundleDisabledNoAudio": "Audio hinzufügen oder wiederherstellen, um ein Bundle zu exportieren"
+  "bundleDisabledNoAudio": "Audio hinzufügen oder wiederherstellen, um ein Bundle zu exportieren",
+  "recordBtn": "🎙 Aufnehmen",
+  "stopRecordBtn": "Aufnahme stoppen",
+  "cameraBtn": "📷 Kamera",
+  "cameraModalTitle": "Sticker mit Kamera aufnehmen",
+  "cameraRecordBtn": "● Video aufnehmen",
+  "cameraStopBtn": "■ Stopp",
+  "cameraPhotoBtn": "📸 Foto",
+  "cameraFlipBtn": "Kamera wechseln",
+  "cameraMicOn": "Mikro: Ein",
+  "cameraMicOff": "Mikro: Aus",
+  "cameraNativeFallbackBtn": "Gerätekamera öffnen"
 }

@@ -302,10 +302,46 @@ pub async fn render_social_video_export(
     Ok(())
 }
 
+fn find_binary_in_path_or_standard(binary_name: &str) -> Option<PathBuf> {
+    if let Some(path_var) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            let candidate = dir.join(binary_name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    #[cfg(unix)]
+    {
+        for dir in [
+            "/opt/homebrew/bin",
+            "/usr/local/bin",
+            "/opt/local/bin",
+            "/usr/bin",
+        ] {
+            let candidate = Path::new(dir).join(binary_name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+        if let Some(home) = std::env::var_os("HOME") {
+            let candidate = PathBuf::from(home).join(".local/bin").join(binary_name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
 /// Resolves `ffmpeg` and `ffprobe` binaries, checking `STIKSOUND_FFMPEG`/`STIKSOUND_FFPROBE`,
-/// sibling sidecar next to the current executable, and finally `PATH`.
+/// sibling sidecar next to the current executable, `PATH`, and standard macOS/Unix locations
+/// (GUI `.app` bundles on macOS inherit a minimal `PATH` without `/opt/homebrew/bin`).
 pub fn resolve_ffmpeg_binaries() -> (PathBuf, PathBuf) {
     let exe_suffix = if cfg!(windows) { ".exe" } else { "" };
+    let ff_name = format!("ffmpeg{exe_suffix}");
+    let fp_name = format!("ffprobe{exe_suffix}");
+
     if let Ok(explicit) = std::env::var("STIKSOUND_FFMPEG") {
         let p = PathBuf::from(explicit.trim());
         if p.is_file() {
@@ -313,25 +349,24 @@ pub fn resolve_ffmpeg_binaries() -> (PathBuf, PathBuf) {
                 .ok()
                 .map(|s| PathBuf::from(s.trim()))
                 .filter(|q| q.is_file())
-                .unwrap_or_else(|| p.with_file_name(format!("ffprobe{exe_suffix}")));
+                .unwrap_or_else(|| p.with_file_name(&fp_name));
             return (p, probe);
         }
     }
 
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
-            let sidecar_ff = dir.join(format!("ffmpeg{exe_suffix}"));
-            let sidecar_fp = dir.join(format!("ffprobe{exe_suffix}"));
+            let sidecar_ff = dir.join(&ff_name);
+            let sidecar_fp = dir.join(&fp_name);
             if sidecar_ff.is_file() && sidecar_fp.is_file() {
                 return (sidecar_ff, sidecar_fp);
             }
         }
     }
 
-    (
-        PathBuf::from(format!("ffmpeg{exe_suffix}")),
-        PathBuf::from(format!("ffprobe{exe_suffix}")),
-    )
+    let ff = find_binary_in_path_or_standard(&ff_name).unwrap_or_else(|| PathBuf::from(&ff_name));
+    let fp = find_binary_in_path_or_standard(&fp_name).unwrap_or_else(|| PathBuf::from(&fp_name));
+    (ff, fp)
 }
 
 async fn run_ffmpeg_capture(
@@ -413,5 +448,14 @@ mod tests {
         let idx_scale = vf.find("scale=512:512:flags=lanczos").unwrap();
         let idx_fmt = vf.find("format=rgba").unwrap();
         assert!(idx_trim < idx_fps && idx_fps < idx_crop && idx_crop < idx_scale && idx_scale < idx_fmt);
+    }
+
+    #[test]
+    fn resolves_ffmpeg_and_ffprobe_absolute_paths_when_installed() {
+        let (ff, fp) = resolve_ffmpeg_binaries();
+        if Path::new("/opt/homebrew/bin/ffmpeg").is_file() {
+            assert!(ff.is_absolute() && ff.is_file(), "Expected absolute ffmpeg path, got {ff:?}");
+            assert!(fp.is_absolute() && fp.is_file(), "Expected absolute ffprobe path, got {fp:?}");
+        }
     }
 }

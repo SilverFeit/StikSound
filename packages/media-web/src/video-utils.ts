@@ -67,6 +67,36 @@ export async function openVideo(bytes: Uint8Array, format: VideoFormat): Promise
     }, 1500);
     await ready.finally(() => window.clearTimeout(nudge));
 
+    // Chrome/Chromium MediaRecorder WebM blobs often report duration === Infinity until sought.
+    if (!Number.isFinite(el.duration)) {
+      await new Promise<void>((resolve) => {
+        const done = () => {
+          window.clearTimeout(fallbackTimer);
+          el.removeEventListener("durationchange", onDur);
+          el.removeEventListener("timeupdate", onDur);
+          el.removeEventListener("seeked", onDur);
+          resolve();
+        };
+        const onDur = () => {
+          if (Number.isFinite(el.duration) && el.duration > 0) done();
+        };
+        const fallbackTimer = window.setTimeout(done, 2000);
+        el.addEventListener("durationchange", onDur);
+        el.addEventListener("timeupdate", onDur);
+        el.addEventListener("seeked", onDur);
+        try {
+          el.currentTime = 1e101;
+        } catch {
+          done();
+        }
+      });
+      if (Number.isFinite(el.duration) && el.duration > 0) {
+        const backToZero = waitForEvent(el, "seeked", 2000).catch(() => undefined);
+        el.currentTime = 0;
+        await backToZero;
+      }
+    }
+
     if (!el.videoWidth || !el.videoHeight || !Number.isFinite(el.duration) || el.duration <= 0) {
       throw new StikSoundError("unsupported-video", "Video has no picture or no duration.");
     }

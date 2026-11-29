@@ -35,12 +35,18 @@ import {
 } from "../social-video-types";
 import { checkLatestRelease, type ReleaseInfo } from "../update-checker";
 import { AudioModeSelector } from "./AudioModeSelector";
+import { CameraCaptureModal, type CameraCaptureBridge } from "./CameraCaptureModal";
 import { SocialVideoImportModal } from "./SocialVideoImportModal";
 import { SquareCropStage } from "./SquareCropStage";
 import { TimelineTrimBar } from "./TimelineTrimBar";
 import { VideoTrimTimeline } from "./VideoTrimTimeline";
 
 export type ShareOutcome = "shared" | "cancelled" | "needs-tap";
+
+export interface AudioRecordingSession {
+  stop(): Promise<{ bytes: Uint8Array; name: string }>;
+  cancel(): void;
+}
 
 export interface ShellBridge {
   saveArtifact(artifact: ExportArtifact): Promise<string | void>;
@@ -58,6 +64,10 @@ export interface ShellBridge {
   openSidePanel?(): Promise<void> | void;
   /** Desktop 2.0: social & local video ephemeral pipeline bridge (Tauri IPC). */
   socialVideo?: SocialVideoBridge;
+  /** Microphone audio recording session (up to LIMITS.MAX_RECORDING_MS). */
+  startAudioRecording?(): Promise<AudioRecordingSession>;
+  /** Camera sticker capture bridge (live video + photo snapshot). */
+  camera?: CameraCaptureBridge;
 }
 
 export interface PlatformOptions {
@@ -152,6 +162,11 @@ export const StikSoundMinimalApp: React.FC<StikSoundMinimalAppProps> = ({
   // StikSound 2.0: Social & local ephemeral video editor state
   const [socialModalOpen, setSocialModalOpen] = useState(false);
   const [socialInitialUrl, setSocialInitialUrl] = useState("");
+  const [cameraModalOpen, setCameraModalOpen] = useState(false);
+  const [recordingStarting, setRecordingStarting] = useState(false);
+  const [recordingMs, setRecordingMs] = useState<number | null>(null);
+  const recordingSessionRef = useRef<AudioRecordingSession | null>(null);
+  const recordingStartedAtRef = useRef<number>(0);
   const [activeVideoJob, setActiveVideoJob] = useState<ImportedVideoJob | null>(null);
   const [videoStartMs, setVideoStartMs] = useState(0);
   const [videoEndMs, setVideoEndMs] = useState(5000);
@@ -502,6 +517,18 @@ export const StikSoundMinimalApp: React.FC<StikSoundMinimalAppProps> = ({
 
   const importMyInstantsUrl = useCallback(
     async (rawUrl: string) => {
+      if (detectSocialPlatformHint(rawUrl)) {
+        stopPlayback();
+        setErrorMessage(null);
+        setStatusMessage(null);
+        if (shell.socialVideo) {
+          setSocialInitialUrl(rawUrl.trim());
+          setSocialModalOpen(true);
+        } else {
+          setErrorMessage(copy.socialUrlDesktopOnly);
+        }
+        return;
+      }
       stopPlayback();
       setIsBusy(true);
       setErrorMessage(null);
@@ -518,8 +545,71 @@ export const StikSoundMinimalApp: React.FC<StikSoundMinimalAppProps> = ({
         setIsBusy(false);
       }
     },
-    [controller, project, effectiveMaxAudioMs, handleError, stopPlayback]
+    [controller, project, effectiveMaxAudioMs, handleError, stopPlayback, shell.socialVideo, copy.socialUrlDesktopOnly]
   );
+
+  const cancelRecording = useCallback(() => {
+    const session = recordingSessionRef.current;
+    recordingSessionRef.current = null;
+    if (session) {
+      session.cancel();
+    }
+    setRecordingStarting(false);
+    setRecordingMs(null);
+  }, []);
+
+  useEffect(() => cancelRecording, [cancelRecording]);
+
+  const stopRecording = useCallback(async () => {
+    const session = recordingSessionRef.current;
+    if (!session) return;
+    recordingSessionRef.current = null;
+    setRecordingMs(null);
+    setIsBusy(true);
+    try {
+      const take = await session.stop();
+      await importAudioBytes(take.bytes, take.name);
+    } catch (err) {
+      handleError(err);
+      setIsBusy(false);
+    }
+  }, [importAudioBytes, handleError]);
+
+  const startRecording = useCallback(async () => {
+    if (!shell.startAudioRecording || recordingSessionRef.current || recordingStarting || isBusy) {
+      return;
+    }
+    stopPlayback();
+    setErrorMessage(null);
+    setStatusMessage(null);
+    setReadyArtifact(null);
+    setDownloadMenuOpen(false);
+    setRecordingStarting(true);
+    try {
+      const session = await shell.startAudioRecording();
+      recordingSessionRef.current = session;
+      recordingStartedAtRef.current = Date.now();
+      setRecordingMs(0);
+    } catch (err) {
+      handleError(err);
+    } finally {
+      setRecordingStarting(false);
+    }
+  }, [shell, recordingStarting, isBusy, stopPlayback, handleError]);
+
+  useEffect(() => {
+    if (recordingMs === null) return;
+    const interval = window.setInterval(() => {
+      const elapsed = Date.now() - recordingStartedAtRef.current;
+      if (elapsed >= LIMITS.MAX_RECORDING_MS) {
+        window.clearInterval(interval);
+        void stopRecording();
+      } else {
+        setRecordingMs(elapsed);
+      }
+    }, 200);
+    return () => window.clearInterval(interval);
+  }, [recordingMs !== null, stopRecording]);
 
   const handleGlobalPaste = useCallback(
     async (e: ClipboardEvent) => {
@@ -568,10 +658,15 @@ export const StikSoundMinimalApp: React.FC<StikSoundMinimalAppProps> = ({
       }
       const text = e.clipboardData?.getData("text/plain")?.trim();
       if (text && /^https?:\/\//i.test(text)) {
-        if (shell.socialVideo && detectSocialPlatformHint(text)) {
+        if (detectSocialPlatformHint(text)) {
           e.preventDefault();
-          setSocialInitialUrl(text);
-          setSocialModalOpen(true);
+          if (shell.socialVideo) {
+            setSocialInitialUrl(text);
+            setSocialModalOpen(true);
+          } else {
+            setErrorMessage(copy.socialUrlDesktopOnly);
+            setStatusMessage(null);
+          }
           return;
         }
         if (allowMyInstantsUrl) {
@@ -581,7 +676,7 @@ export const StikSoundMinimalApp: React.FC<StikSoundMinimalAppProps> = ({
         }
       }
     },
-    [importStickerBytes, importMyInstantsUrl, allowMyInstantsUrl, shell.socialVideo]
+    [importStickerBytes, importMyInstantsUrl, allowMyInstantsUrl, shell.socialVideo, copy.socialUrlDesktopOnly]
   );
 
   useEffect(() => {
@@ -624,6 +719,7 @@ export const StikSoundMinimalApp: React.FC<StikSoundMinimalAppProps> = ({
 
   const handleResetAll = () => {
     stopPlayback();
+    cancelRecording();
     clearActiveVideoJob();
     setProject((prev) => resetProject(prev));
     setReadyArtifact(null);
@@ -1010,6 +1106,26 @@ export const StikSoundMinimalApp: React.FC<StikSoundMinimalAppProps> = ({
               >
                 <span>▶</span>
                 <span>{copy.socialVideoBtn}</span>
+              </button>
+            )}
+
+            {shell.camera && (
+              <button
+                type="button"
+                data-testid="open-camera-btn"
+                className="stik-sidepanel-btn stik-camera-trigger"
+                title={copy.cameraModalTitle}
+                aria-label={copy.cameraModalTitle}
+                disabled={isBusy}
+                onClick={() => {
+                  setMenuOpen(false);
+                  setDownloadMenuOpen(false);
+                  stopPlayback();
+                  cancelRecording();
+                  setCameraModalOpen(true);
+                }}
+              >
+                <span>{copy.cameraBtn}</span>
               </button>
             )}
 
@@ -1406,6 +1522,9 @@ export const StikSoundMinimalApp: React.FC<StikSoundMinimalAppProps> = ({
               setVideoAudioOffsetMs(offset);
             }}
           />
+          <p className="stik-ephemeral-note" data-testid="video-ephemeral-note">
+            {copy.socialEphemeralNotice}
+          </p>
         </main>
       ) : (
         <main
@@ -1434,6 +1553,22 @@ export const StikSoundMinimalApp: React.FC<StikSoundMinimalAppProps> = ({
               <div className="stik-plus-icon">+</div>
               <p className="stik-empty-title">{copy.stickerDropTitle}</p>
               <p className="stik-empty-hint">{copy.stickerDropHint}</p>
+              {shell.camera && (
+                <button
+                  type="button"
+                  data-testid="stage-camera-btn"
+                  className="stik-pill-btn stik-stage-camera-btn"
+                  disabled={isBusy}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    stopPlayback();
+                    cancelRecording();
+                    setCameraModalOpen(true);
+                  }}
+                >
+                  {copy.cameraBtn}
+                </button>
+              )}
             </div>
           ) : (
             <div className="stik-preview-box">
@@ -1559,13 +1694,52 @@ export const StikSoundMinimalApp: React.FC<StikSoundMinimalAppProps> = ({
           onChangeRange={handleRangeChange}
           onChangeMaxWindowMs={handleMaxDurationChange}
           onTogglePlay={togglePlay}
+          recording={
+            shell.startAudioRecording
+              ? {
+                  active: recordingMs !== null,
+                  starting: recordingStarting,
+                  elapsedMs: recordingMs ?? 0,
+                  maxMs: LIMITS.MAX_RECORDING_MS
+                }
+              : undefined
+          }
+          onStartRecording={shell.startAudioRecording ? () => void startRecording() : undefined}
+          onStopRecording={shell.startAudioRecording ? () => void stopRecording() : undefined}
           labels={{
             placeholder: copy.audioInputPlaceholder,
             pickBtn: copy.audioPickBtn,
             play: copy.playPreview,
             stop: copy.stopPreview,
-            maxDurationAria: copy.maxDurationAria
+            maxDurationAria: copy.maxDurationAria,
+            recordBtn: copy.recordBtn,
+            stopRecordBtn: copy.stopRecordBtn
           }}
+        />
+      )}
+
+      {shell.camera && (
+        <CameraCaptureModal
+          open={cameraModalOpen}
+          locale={locale}
+          maxDurationMs={maxDurationMs}
+          bridge={shell.camera}
+          labels={{
+            title: copy.cameraModalTitle,
+            recordBtn: copy.cameraRecordBtn,
+            stopBtn: copy.cameraStopBtn,
+            photoBtn: copy.cameraPhotoBtn,
+            flipBtn: copy.cameraFlipBtn,
+            micOn: copy.cameraMicOn,
+            micOff: copy.cameraMicOff,
+            nativeFallbackBtn: copy.cameraNativeFallbackBtn,
+            closeBtn: copy.close
+          }}
+          onCaptured={(bytes, name) => {
+            setCameraModalOpen(false);
+            void importStickerBytes(bytes, name);
+          }}
+          onClose={() => setCameraModalOpen(false)}
         />
       )}
 
@@ -1587,7 +1761,8 @@ export const StikSoundMinimalApp: React.FC<StikSoundMinimalAppProps> = ({
             installExtractorBtn: copy.socialInstallExtractorBtn,
             installingExtractor: copy.socialInstallingExtractor,
             analyzingVideo: copy.socialAnalyzingVideo,
-            platformDetected: copy.socialPlatformDetected
+            platformDetected: copy.socialPlatformDetected,
+            ephemeralNotice: copy.socialEphemeralNotice
           }}
           onImported={handleVideoJobImported}
           onClose={() => setSocialModalOpen(false)}

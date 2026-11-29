@@ -15,7 +15,11 @@ export type StikSoundErrorCode =
   | "trim-out-of-range"
   | "sticker-too-large"
   | "package-invalid"
-  | "export-unsupported";
+  | "export-unsupported"
+  | "microphone-denied"
+  | "microphone-unavailable"
+  | "camera-denied"
+  | "camera-unavailable";
 
 export type LocaleCode = "es" | "en" | "pt" | "fr" | "de" | "it" | "ru" | "zh" | "ar";
 
@@ -593,40 +597,40 @@ export const ERROR_CATALOG: Record<StikSoundErrorCode, Record<LocaleCode, Locali
   },
   "sticker-too-large": {
     es: {
-      title: "El sticker WebP supera el límite de 100 KB requerido por WhatsApp.",
-      action: "Exporta como video (5 s o 10 s) o usa una imagen más simple."
+      title: "El sticker WebP supera el límite de WhatsApp (100 KB estático / 500 KB y 10 s animado).",
+      action: "Acorta el tramo (ej. 5 s), simplifica o haz zoom, o expórtalo como video."
     },
     en: {
-      title: "The WebP sticker could not fit under WhatsApp's 100 KB limit.",
-      action: "Export as a 5s or 10s video or try a simpler image."
+      title: "The WebP sticker exceeds WhatsApp's limit (100 KB static / 500 KB & 10s animated).",
+      action: "Shorten the clip (e.g. 5s), reduce motion/zoom, or export as a video."
     },
     pt: {
-      title: "O sticker WebP excede o limite de 100 KB exigido pelo WhatsApp.",
-      action: "Exporte como vídeo (5 s ou 10 s) ou use uma imagem mais simples."
+      title: "A figurinha WebP excede o limite do WhatsApp (100 KB estática / 500 KB e 10 s animada).",
+      action: "Encurte o trecho (ex.: 5 s), reduza o zoom/movimento ou exporte como vídeo."
     },
     fr: {
-      title: "Le sticker WebP dépasse la limite de 100 Ko requise par WhatsApp.",
-      action: "Exportez en vidéo (5 s ou 10 s) ou essayez une image plus simple."
+      title: "Le sticker WebP dépasse la limite de WhatsApp (100 Ko fixe / 500 Ko et 10 s animé).",
+      action: "Raccourcissez l'extrait (ex. 5 s), réduisez le mouvement/zoom ou exportez en vidéo."
     },
     de: {
-      title: "Der WebP-Sticker überschreitet das 100-KB-Limit von WhatsApp.",
-      action: "Exportiere als 5s- oder 10s-Video oder wähle ein einfacheres Bild."
+      title: "Der WebP-Sticker überschreitet das WhatsApp-Limit (100 KB statisch / 500 KB & 10 s animiert).",
+      action: "Kürze den Ausschnitt (z. B. 5 s), reduziere Bewegung/Zoom oder exportiere als Video."
     },
     it: {
-      title: "Lo sticker WebP supera il limite di 100 KB richiesto da WhatsApp.",
-      action: "Esporta come video (5 s o 10 s) o usa un'immagine più semplice."
+      title: "Lo sticker WebP supera il limite di WhatsApp (100 KB statico / 500 KB e 10 s animato).",
+      action: "Accorcia la clip (es. 5 s), riduci movimento/zoom o esporta come video."
     },
     ru: {
-      title: "Стикер WebP превышает лимит WhatsApp в 100 КБ.",
-      action: "Экспортируйте как видео (5 с или 10 с) или выберите более простое изображение."
+      title: "Стикер WebP превышает лимит WhatsApp (100 КБ статичный / 500 КБ и 10 с анимированный).",
+      action: "Укоротите фрагмент (напр. 5 с), уменьшите масштаб/движение или экспортируйте как видео."
     },
     zh: {
-      title: "WebP 贴纸超过了 WhatsApp 要求的 100 KB 限制。",
-      action: "请导出为 5 秒或 10 秒视频，或使用更简单的图片。"
+      title: "WebP 贴纸超过了 WhatsApp 限制（静态 100 KB / 动态 500 KB 且 10 秒）。",
+      action: "请缩短片段时长（如 5 秒）、减少画面变化/缩放，或导出为视频。"
     },
     ar: {
-      title: "يتجاوز ملصق WebP حد 100 كيلوبايت المطلوب في واتساب.",
-      action: "صدّر كفيديو (5 أو 10 ثوانٍ) أو استخدم صورة أبسط."
+      title: "يتجاوز ملصق WebP حد واتساب (100 ك.ب ثابت / 500 ك.ب و10 ثوانٍ متحرك).",
+      action: "قصّر المدة (مثلاً 5 ثوانٍ) أو قلّل الحركة/التكبير أو صدّر كفيديو."
     }
   },
   "package-invalid": {
@@ -704,6 +708,158 @@ export const ERROR_CATALOG: Record<StikSoundErrorCode, Record<LocaleCode, Locali
       title: "التصدير الأصلي المباشر كملصق واتساب غير مدعوم بعد.",
       action: "ملف MP4 هو فيديو وليس ملصقًا: لصقه أو مشاركته في الدردشة يرسله كفيديو. في بعض حسابات بيتا أندرويد غير الموثقة رسميًا فقط يمكنك تجربة إنشاء ملصق من المعرض، ويحدد واتساب المدة والصوت."
     }
+  },
+  "microphone-denied": {
+    es: {
+      title: "StikSound no tiene permiso para usar el micrófono.",
+      action: "Vuelve a pulsar Grabar y elige Permitir. Si lo denegaste para siempre, actívalo en Ajustes > Apps > StikSound > Permisos > Micrófono."
+    },
+    en: {
+      title: "StikSound is not allowed to use the microphone.",
+      action: "Tap Record again and choose Allow. If you denied it permanently, turn it on in Settings > Apps > StikSound > Permissions > Microphone."
+    },
+    pt: {
+      title: "O StikSound não tem permissão para usar o microfone.",
+      action: "Toque em Gravar novamente e escolha Permitir. Se negou permanentemente, ative em Configurações > Apps > StikSound > Permissões > Microfone."
+    },
+    fr: {
+      title: "StikSound n'est pas autorisé à utiliser le microphone.",
+      action: "Appuyez à nouveau sur Enregistrer et choisissez Autoriser. Si l'accès est bloqué, activez-le dans Réglages > Applications > StikSound > Autorisations > Microphone."
+    },
+    de: {
+      title: "StikSound darf das Mikrofon nicht verwenden.",
+      action: "Tippe erneut auf Aufnehmen und wähle Zulassen. Falls dauerhaft abgelehnt, aktiviere es unter Einstellungen > Apps > StikSound > Berechtigungen > Mikrofon."
+    },
+    it: {
+      title: "StikSound non ha il permesso di usare il microfono.",
+      action: "Tocca di nuovo Registra e scegli Consenti. Se lo hai negato in modo permanente, attivalo in Impostazioni > App > StikSound > Autorizzazioni > Microfono."
+    },
+    ru: {
+      title: "У StikSound нет разрешения на использование микрофона.",
+      action: "Нажмите «Запись» ещё раз и выберите «Разрешить». Если доступ запрещён навсегда, включите его в Настройки > Приложения > StikSound > Разрешения > Микрофон."
+    },
+    zh: {
+      title: "StikSound 没有使用麦克风的权限。",
+      action: "请再次点击“录音”并选择“允许”。若已永久拒绝，请在“设置 > 应用 > StikSound > 权限 > 麦克风”中开启。"
+    },
+    ar: {
+      title: "لا يملك StikSound إذنًا لاستخدام الميكروفون.",
+      action: "اضغط على تسجيل مرة أخرى واختر السماح. إذا رفضته بشكل دائم، ففعّله من الإعدادات > التطبيقات > StikSound > الأذونات > الميكروفون."
+    }
+  },
+  "microphone-unavailable": {
+    es: {
+      title: "No se pudo grabar con el micrófono.",
+      action: "Comprueba que ninguna otra app lo esté usando e inténtalo de nuevo, o elige un archivo de audio."
+    },
+    en: {
+      title: "Could not record from the microphone.",
+      action: "Make sure no other app is using it and try again, or pick an audio file."
+    },
+    pt: {
+      title: "Não foi possível gravar com o microfone.",
+      action: "Verifique se nenhum outro app está usando o microfone e tente novamente, ou escolha um arquivo de áudio."
+    },
+    fr: {
+      title: "Impossible d'enregistrer avec le microphone.",
+      action: "Vérifiez qu'aucune autre application ne l'utilise et réessayez, ou choisissez un fichier audio."
+    },
+    de: {
+      title: "Aufnahme über das Mikrofon fehlgeschlagen.",
+      action: "Stelle sicher, dass keine andere App das Mikrofon nutzt, und versuche es erneut oder wähle eine Audiodatei."
+    },
+    it: {
+      title: "Impossibile registrare dal microfono.",
+      action: "Assicurati che nessun'altra app lo stia usando e riprova, oppure scegli un file audio."
+    },
+    ru: {
+      title: "Не удалось записать звук с микрофона.",
+      action: "Убедитесь, что микрофон не занят другим приложением, и повторите попытку или выберите аудиофайл."
+    },
+    zh: {
+      title: "无法通过麦克风录音。",
+      action: "请确认没有其他应用正在占用麦克风后重试，或直接选择音频文件。"
+    },
+    ar: {
+      title: "تعذر التسجيل من الميكروفون.",
+      action: "تأكد من عدم استخدامه بواسطة تطبيق آخر وحاول مجددًا، أو اختر ملفًا صوتيًا."
+    }
+  },
+  "camera-denied": {
+    es: {
+      title: "StikSound no tiene permiso para usar la cámara.",
+      action: "Permite el acceso a la cámara en tu navegador o usa la cámara nativa / archivo local."
+    },
+    en: {
+      title: "StikSound is not allowed to use the camera.",
+      action: "Allow camera access in your browser settings, or use your device camera / local file."
+    },
+    pt: {
+      title: "O StikSound não tem permissão para usar a câmera.",
+      action: "Permita o acesso à câmera nas configurações do navegador ou use a câmera do dispositivo / arquivo local."
+    },
+    fr: {
+      title: "StikSound n'est pas autorisé à utiliser la caméra.",
+      action: "Autorisez l'accès à la caméra dans votre navigateur ou utilisez l'appareil photo / un fichier local."
+    },
+    de: {
+      title: "StikSound darf die Kamera nicht verwenden.",
+      action: "Erlaube den Kamerazugriff in den Browsereinstellungen oder nutze die Gerätekamera / eine lokale Datei."
+    },
+    it: {
+      title: "StikSound non ha il permesso di usare la fotocamera.",
+      action: "Consenti l'accesso alla fotocamera nel browser oppure usa la fotocamera del dispositivo / un file locale."
+    },
+    ru: {
+      title: "У StikSound нет разрешения на использование камеры.",
+      action: "Разрешите доступ к камере в настройках браузера или используйте камеру устройства / локальный файл."
+    },
+    zh: {
+      title: "StikSound 没有使用相机的权限。",
+      action: "请在浏览器设置中允许相机权限，或使用设备相机 / 本地文件。"
+    },
+    ar: {
+      title: "لا يملك StikSound إذنًا لاستخدام الكاميرا.",
+      action: "اسمح بالوصول إلى الكاميرا في إعدادات المتصفح، أو استخدم كاميرا الجهاز / ملفًا محليًا."
+    }
+  },
+  "camera-unavailable": {
+    es: {
+      title: "No se pudo abrir la cámara.",
+      action: "Comprueba que ninguna otra app la esté usando o usa el botón de cámara nativa / archivo local."
+    },
+    en: {
+      title: "Could not open the camera.",
+      action: "Make sure no other app is using it, or use the native camera / local file button."
+    },
+    pt: {
+      title: "Não foi possível abrir a câmera.",
+      action: "Verifique se nenhum outro app está usando a câmera ou use a câmera nativa / arquivo local."
+    },
+    fr: {
+      title: "Impossible d'ouvrir la caméra.",
+      action: "Vérifiez qu'aucune autre application ne l'utilise ou utilisez la caméra native / un fichier local."
+    },
+    de: {
+      title: "Die Kamera konnte nicht geöffnet werden.",
+      action: "Stelle sicher, dass keine andere App sie nutzt, oder verwende die native Kamera / eine lokale Datei."
+    },
+    it: {
+      title: "Impossibile aprire la fotocamera.",
+      action: "Assicurati che nessun'altra app la stia usando oppure usa la fotocamera nativa / un file locale."
+    },
+    ru: {
+      title: "Не удалось открыть камеру.",
+      action: "Убедитесь, что камера не занята другим приложением, или используйте системную камеру / локальный файл."
+    },
+    zh: {
+      title: "无法打开相机。",
+      action: "请确认没有其他应用正在占用相机，或改用系统相机 / 本地文件。"
+    },
+    ar: {
+      title: "تعذر فتح الكاميرا.",
+      action: "تأكد من عدم استخدامها بواسطة تطبيق آخر، أو استخدم كاميرا الجهاز / ملفًا محليًا."
+    }
   }
 };
 
@@ -726,6 +882,11 @@ export class StikSoundError extends Error {
 export function formatError(err: unknown, locale: LocaleCode): LocalizedErrorCopy & { code: StikSoundErrorCode } {
   if (err instanceof StikSoundError) {
     return { code: err.code, ...err.getLocalized(locale) };
+  }
+  const rawMessage = typeof err === "string" ? err : err instanceof Error ? err.message : "";
+  const prefix = rawMessage.split(":", 1)[0]?.trim() as StikSoundErrorCode | undefined;
+  if (prefix && prefix in ERROR_CATALOG) {
+    return { code: prefix, ...ERROR_CATALOG[prefix][locale] };
   }
   return {
     code: "encode-failed",

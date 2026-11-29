@@ -62,7 +62,9 @@
   "socialCancelBtn": "取消",
   "socialLocalFallbackBtn": "导入本地视频 (.mp4 / .mov / .webm)",
   "socialLocalFallbackHint": "或从电脑选择视频文件：",
-  "socialExtractorMissing": "尚未安装公开视频提取器 (yt-dlp)。可在本地一键安装（SHA-256 校验，无需登录或 Cookie）。",
+  "socialExtractorMissing": "公开视频提取器 (yt-dlp) 是可选的独立外部工具（GPLv3 二进制文件，SHA-256 校验，无需登录或 Cookie）。可点击安装或在下方直接导入本地视频。",
+  "socialUrlDesktopOnly": "Instagram 和 TikTok 链接仅可在 StikSound 桌面版中使用。在网页或扩展中请先下载视频再导入本地文件 (.mp4 / .mov / .webm)。",
+  "socialEphemeralNotice": "提示：下载的原视频仅为临时文件，关闭或重置后会删除；项目文件仅保存生成的贴纸，不保留原视频链接内容。",
   "socialInstallExtractorBtn": "安装提取器",
   "socialInstallingExtractor": "正在安装提取器...",
   "socialAnalyzingVideo": "正在分析视频...",
@@ -81,5 +83,16 @@
   "videoStepForward": "下一帧",
   "downloadFmtAnimatedWebp": "动态 WebP 贴纸 (WhatsApp · 512×512 · ≤500 KB)",
   "exportSuccessAnimatedWebp": "动态 WebP 贴纸已保存 (512×512, ≤500 KB)。",
-  "bundleDisabledNoAudio": "添加或恢复音频后才能导出声音包"
+  "bundleDisabledNoAudio": "添加或恢复音频后才能导出声音包",
+  "recordBtn": "🎙 录音",
+  "stopRecordBtn": "停止录音",
+  "cameraBtn": "📷 相机",
+  "cameraModalTitle": "用相机录制贴纸",
+  "cameraRecordBtn": "● 录制视频",
+  "cameraStopBtn": "■ 停止",
+  "cameraPhotoBtn": "📸 拍照",
+  "cameraFlipBtn": "切换摄像头",
+  "cameraMicOn": "麦克风：开",
+  "cameraMicOff": "麦克风：关",
+  "cameraNativeFallbackBtn": "打开设备相机"
 }

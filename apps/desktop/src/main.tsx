@@ -9,7 +9,7 @@ import {
   type ImageProbeInfo,
   type MediaEngine
 } from "@stiksound/core";
-import { WebMediaEngine } from "@stiksound/media-web";
+import { startMicrophoneRecording, WebMediaEngine } from "@stiksound/media-web";
 import { MyInstantsProvider, type FetchLike } from "@stiksound/providers";
 import {
   StikSoundMinimalApp,
@@ -206,6 +206,10 @@ const desktopSocialVideo: SocialVideoBridge | undefined = isTauriRuntime()
 
 const shell: ShellBridge = {
   socialVideo: desktopSocialVideo,
+
+  async startAudioRecording() {
+    return startMicrophoneRecording();
+  },
 
   async saveArtifact(artifact: ExportArtifact) {
     if (isTauriRuntime()) {

@@ -1,7 +1,7 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { detectLocale, type ExportArtifact } from "@stiksound/core";
-import { WebMediaEngine } from "@stiksound/media-web";
+import { startMicrophoneRecording, WebMediaEngine } from "@stiksound/media-web";
 import { MyInstantsProvider } from "@stiksound/providers";
 import { StikSoundMinimalApp, type ShellBridge } from "@stiksound/ui";
 import "../../../packages/ui/src/styles.css";
@@ -68,6 +68,9 @@ const shell: ShellBridge = {
   },
   async saveProjectZip(zipBytes: Uint8Array, suggestedName: string) {
     await downloadBytes(zipBytes, suggestedName, "application/zip");
+  },
+  async startAudioRecording() {
+    return startMicrophoneRecording();
   },
   ...(currentView === "popup" || currentView === "sidepanel"
     ? {

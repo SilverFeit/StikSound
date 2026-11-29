@@ -62,7 +62,9 @@
   "socialCancelBtn": "Cancelar",
   "socialLocalFallbackBtn": "Importar vídeo local (.mp4 / .mov / .webm)",
   "socialLocalFallbackHint": "Ou escolha um arquivo de vídeo do seu computador:",
-  "socialExtractorMissing": "O extrator público de vídeo (yt-dlp) ainda não está instalado. Instale localmente (verificado por SHA-256, sem login ou cookies).",
+  "socialExtractorMissing": "O extrator público de vídeo (yt-dlp) é uma ferramenta externa opcional separada (binário GPLv3, verificado por SHA-256, sem login ou cookies). Instale-o ou importe um arquivo local abaixo.",
+  "socialUrlDesktopOnly": "Links do Instagram e TikTok funcionam no aplicativo para computador StikSound. Aqui, baixe o vídeo e importe o arquivo local (.mp4 / .mov / .webm).",
+  "socialEphemeralNotice": "Aviso: o vídeo baixado é temporário e é apagado ao fechar ou redefinir; o projeto salva o sticker gerado, não o vídeo original do link.",
   "socialInstallExtractorBtn": "Instalar extrator",
   "socialInstallingExtractor": "Instalando extrator...",
   "socialAnalyzingVideo": "Analisando vídeo...",
@@ -81,5 +83,16 @@
   "videoStepForward": "Próximo quadro",
   "downloadFmtAnimatedWebp": "Figurinha WebP Animada (WhatsApp · 512×512 · ≤500 KB)",
   "exportSuccessAnimatedWebp": "Figurinha WebP animada salva (512×512, ≤500 KB).",
-  "bundleDisabledNoAudio": "Adicione ou restaure o áudio para exportar o pacote"
+  "bundleDisabledNoAudio": "Adicione ou restaure o áudio para exportar o pacote",
+  "recordBtn": "🎙 Gravar",
+  "stopRecordBtn": "Parar gravação",
+  "cameraBtn": "📷 Câmera",
+  "cameraModalTitle": "Gravar figurinha com câmera",
+  "cameraRecordBtn": "● Gravar vídeo",
+  "cameraStopBtn": "■ Parar",
+  "cameraPhotoBtn": "📸 Foto",
+  "cameraFlipBtn": "Trocar câmera",
+  "cameraMicOn": "Mic: Sim",
+  "cameraMicOff": "Mic: Não",
+  "cameraNativeFallbackBtn": "Abrir câmera do dispositivo"
 }
