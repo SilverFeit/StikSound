@@ -7,11 +7,13 @@ import {
   isVideoFormat,
   type Association,
   type AudioAsset,
+  type AudioMode,
   type AudioSource,
   type ExportProfileId,
   type MediaEngine,
   type PeakBuckets,
   type ProjectManifest,
+  type SocialSourceProvenance,
   type SoundProvider,
   type StickerAsset,
   type StickerEdit,
@@ -116,7 +118,7 @@ export class ProjectController {
       throw new StikSoundError("file-too-large", "Image exceeds 20 MB limit.");
     }
     if (isVideo && probe.duration_ms > LIMITS.MAX_VIDEO_DURATION_MS) {
-      throw new StikSoundError("file-too-large", "Video exceeds 60 s limit.");
+      throw new StikSoundError("file-too-large", "Video exceeds 180 s limit.");
     }
     if (
       probe.width <= 0 ||
@@ -200,19 +202,228 @@ export class ProjectController {
       waveformPeaks: existingAudio ? state.waveformPeaks : null
     };
 
-    // Video: its own sound becomes the audio by default (the user can still pick another one).
-    // Its trim window then also chooses which part of the clip is rendered.
+    // Video: extract its original audio track only when one actually exists.
+    // Scenario B: when the video has no audio stream, do NOT fabricate silent WAV filler.
     if (isVideo && this.engine.extractAudioTrack) {
       const track = await this.engine.extractAudioTrack(bytes, probe.duration_ms);
-      return this.importAudioFile(
-        withSticker,
-        track.wavBytes,
-        track.silent ? "Video sin sonido" : "Sonido del video",
-        { type: "video-track" },
-        maxAudioMsOverride
-      );
+      if (track.hasAudio) {
+        const withOrigMeta: ProjectWorkspaceState = {
+          ...withSticker,
+          manifest: {
+            ...withSticker.manifest,
+            stickers: [
+              {
+                ...sticker,
+                audio_mode: "original",
+                has_original_audio: true
+              }
+            ]
+          }
+        };
+        return this.importAudioFile(
+          withOrigMeta,
+          track.wavBytes,
+          "Sonido del video",
+          { type: "video-track" },
+          maxAudioMsOverride
+        );
+      }
+      return {
+        ...withSticker,
+        manifest: {
+          ...withSticker.manifest,
+          schema_version: "2.0",
+          stickers: [
+            {
+              ...sticker,
+              audio_mode: "none",
+              has_original_audio: false
+            }
+          ]
+        }
+      };
     }
     return withSticker;
+  }
+
+  /**
+   * Commits a processed animated WebP sticker (and optional trimmed WAV audio) produced by
+   * the ephemeral video workspace into the StikSound workspace without retaining source video bytes.
+   */
+  public async importCommittedAnimatedSticker(
+    state: ProjectWorkspaceState,
+    animatedWebpBytes: Uint8Array,
+    options: {
+      sourceName: string;
+      durationMs: number;
+      audioMode: AudioMode;
+      hasOriginalAudio: boolean;
+      socialSource?: SocialSourceProvenance;
+      audioBytes?: Uint8Array;
+      audioName?: string;
+      audioSource?: AudioSource;
+      audioOffsetMs?: number;
+      maxAudioMsOverride?: number;
+    }
+  ): Promise<ProjectWorkspaceState> {
+    if (animatedWebpBytes.byteLength === 0) {
+      throw new StikSoundError("unsupported-image", "Empty animated WebP payload.");
+    }
+    if (animatedWebpBytes.byteLength > LIMITS.MAX_ANIMATED_WEBP_BYTES) {
+      throw new StikSoundError("sticker-too-large", "Animated WebP exceeds 500 KiB WhatsApp limit.");
+    }
+    const probe = await this.engine.probeImage(animatedWebpBytes);
+    const id = generateAssetId("stk");
+    const file = `assets/${id}.webp`;
+    const sticker: StickerAsset = {
+      id,
+      file,
+      source_name: options.sourceName.slice(0, 255) || `${id}.webp`,
+      format: "webp",
+      width: probe.width,
+      height: probe.height,
+      has_alpha: probe.has_alpha,
+      animated: true,
+      duration_ms: Math.max(LIMITS.MIN_TRIM_DURATION_MS, Math.round(options.durationMs)),
+      audio_mode: options.audioMode,
+      has_original_audio: options.hasOriginalAudio,
+      ...(options.socialSource ? { social_source: options.socialSource } : {}),
+      edit: defaultStickerEdit()
+    };
+
+    const nextAssets = new Map<string, Uint8Array>();
+    nextAssets.set(file, new Uint8Array(animatedWebpBytes));
+
+    const baseState: ProjectWorkspaceState = {
+      manifest: {
+        ...state.manifest,
+        schema_version: "2.0",
+        project: { ...state.manifest.project, updated_at: nowUtcIso() },
+        stickers: [sticker],
+        audios: [],
+        associations: [],
+        active_association_id: null
+      },
+      assets: nextAssets,
+      waveformPeaks: null
+    };
+
+    if (options.audioMode !== "none" && options.audioBytes && options.audioBytes.byteLength > 0) {
+      const withAudio = await this.importAudioFile(
+        baseState,
+        options.audioBytes,
+        options.audioName ?? (options.audioMode === "original" ? "Sonido del video" : "audio.wav"),
+        options.audioSource ?? (options.audioMode === "original" ? { type: "video-track" } : { type: "local" }),
+        options.maxAudioMsOverride
+      );
+      if (options.audioOffsetMs && options.audioOffsetMs > 0) {
+        return this.setAudioOffset(withAudio, options.audioOffsetMs);
+      }
+      return withAudio;
+    }
+
+    return baseState;
+  }
+
+  public removeAudio(state: ProjectWorkspaceState): ProjectWorkspaceState {
+    const sticker = state.manifest.stickers[0];
+    if (state.manifest.audios.length === 0 && (!sticker || sticker.audio_mode === "none")) {
+      return state;
+    }
+    const nextAssets = new Map(state.assets);
+    for (const prev of state.manifest.audios) {
+      nextAssets.delete(prev.file);
+    }
+    const nextStickers = sticker
+      ? [{ ...sticker, audio_mode: "none" as AudioMode }]
+      : [];
+    return {
+      manifest: {
+        ...state.manifest,
+        schema_version: "2.0",
+        project: { ...state.manifest.project, updated_at: nowUtcIso() },
+        stickers: nextStickers,
+        audios: [],
+        associations: [],
+        active_association_id: null
+      },
+      assets: nextAssets,
+      waveformPeaks: null
+    };
+  }
+
+  public async restoreVideoAudio(
+    state: ProjectWorkspaceState,
+    maxAudioMsOverride?: number
+  ): Promise<ProjectWorkspaceState> {
+    const sticker = state.manifest.stickers[0];
+    if (!sticker || !isVideoFormat(sticker.format) || !this.engine.extractAudioTrack) {
+      return state;
+    }
+    const videoBytes = state.assets.get(sticker.file);
+    if (!videoBytes) return state;
+    const track = await this.engine.extractAudioTrack(videoBytes, sticker.duration_ms ?? 0);
+    if (!track.hasAudio) {
+      return this.removeAudio(state);
+    }
+    const imported = await this.importAudioFile(
+      state,
+      track.wavBytes,
+      "Sonido del video",
+      { type: "video-track" },
+      maxAudioMsOverride
+    );
+    return {
+      ...imported,
+      manifest: {
+        ...imported.manifest,
+        stickers: [
+          {
+            ...imported.manifest.stickers[0]!,
+            audio_mode: "original",
+            has_original_audio: true,
+            edit: {
+              ...imported.manifest.stickers[0]!.edit,
+              video_start_ms: 0
+            }
+          }
+        ]
+      }
+    };
+  }
+
+  public setVideoWindow(
+    state: ProjectWorkspaceState,
+    startMs: number,
+    endMs?: number
+  ): ProjectWorkspaceState {
+    const sticker = state.manifest.stickers[0];
+    if (!sticker || !isVideoFormat(sticker.format)) return state;
+    const clipDuration = Math.min(sticker.duration_ms ?? LIMITS.MAX_VIDEO_DURATION_MS, LIMITS.MAX_VIDEO_DURATION_MS);
+    const clampedStart = Math.max(0, Math.min(Math.round(startMs), clipDuration));
+    const clampedEnd =
+      endMs !== undefined
+        ? Math.max(clampedStart + LIMITS.MIN_TRIM_DURATION_MS, Math.min(Math.round(endMs), clipDuration))
+        : sticker.edit.video_end_ms;
+    return this.updateStickerEdit(state, {
+      video_start_ms: clampedStart,
+      ...(clampedEnd !== undefined && clampedEnd > clampedStart ? { video_end_ms: clampedEnd } : {})
+    });
+  }
+
+  public setAudioOffset(state: ProjectWorkspaceState, audioOffsetMs: number): ProjectWorkspaceState {
+    const assoc = state.manifest.associations[0];
+    if (!assoc) return state;
+    const clamped = Math.max(0, Math.min(Math.round(audioOffsetMs), LIMITS.MAX_AUDIO_TRIM_MS));
+    return {
+      ...state,
+      manifest: {
+        ...state.manifest,
+        schema_version: "2.0",
+        project: { ...state.manifest.project, updated_at: nowUtcIso() },
+        associations: [{ ...assoc, audio_offset_ms: clamped }]
+      }
+    };
   }
 
   private resolveEffectiveMaxAudioMs(profileMaxMs: number, overrideMaxMs?: number): number {
@@ -288,10 +499,20 @@ export class ProjectController {
         ]
       : [];
 
+    const nextStickers = existingSticker
+      ? [
+          {
+            ...existingSticker,
+            audio_mode: (source.type === "video-track" ? "original" : "replaced") as AudioMode
+          }
+        ]
+      : state.manifest.stickers;
+
     return {
       manifest: {
         ...state.manifest,
         project: { ...state.manifest.project, updated_at: nowUtcIso() },
+        stickers: nextStickers,
         audios: [audio],
         associations: nextAssociations,
         active_association_id: nextAssociations[0]?.id ?? null
@@ -572,28 +793,89 @@ export class ProjectController {
       };
     }
 
-    // Profiles requiring audio + association
+    if (profileId === "animated-webp") {
+      if (sticker.format === "webp" && sticker.animated) {
+        if (stickerBytes.byteLength > LIMITS.MAX_ANIMATED_WEBP_BYTES) {
+          throw new StikSoundError("sticker-too-large", "Animated WebP exceeds 500 KiB WhatsApp limit.");
+        }
+        return {
+          profile: "animated-webp",
+          fileName: `${safeName}-animated.webp`,
+          mimeType: "image/webp",
+          bytes: new Uint8Array(stickerBytes),
+          durationMs: sticker.duration_ms
+        };
+      }
+      if (!this.engine.encodeAnimatedWebp) {
+        throw new StikSoundError(
+          "animated-webp-unsupported",
+          "Animated WebP encoding is available in the StikSound desktop engine."
+        );
+      }
+      const maxCapMs = this.resolveEffectiveMaxAudioMs(profile.maxAudioMs, maxAudioMsOverride);
+      const startMs = sticker.edit.video_start_ms ?? 0;
+      const rawEndMs = sticker.edit.video_end_ms ?? Math.min(sticker.duration_ms ?? maxCapMs, startMs + maxCapMs);
+      const endMs = Math.min(rawEndMs, startMs + maxCapMs);
+      const webpBytes = await this.engine.encodeAnimatedWebp({
+        stickerBytes,
+        stickerFormat: sticker.format,
+        stickerWidth: sticker.width,
+        stickerHeight: sticker.height,
+        startMs,
+        endMs,
+        cropX: sticker.edit.crop_x ?? 0.5,
+        cropY: sticker.edit.crop_y ?? 0.5,
+        cropZoom: sticker.edit.crop_zoom ?? 1
+      });
+      if (webpBytes.byteLength > LIMITS.MAX_ANIMATED_WEBP_BYTES) {
+        throw new StikSoundError("sticker-too-large", "Animated WebP exceeds 500 KiB WhatsApp limit.");
+      }
+      return {
+        profile: "animated-webp",
+        fileName: `${safeName}-animated.webp`,
+        mimeType: "image/webp",
+        bytes: webpBytes,
+        durationMs: endMs - startMs
+      };
+    }
+
+    // Profiles requiring audio + association (sound-bundle always requires audio;
+    // video-mp4 / video-webm-alpha also allow silent export when sticker.audio_mode === "none").
     const audio = state.manifest.audios[0];
     const assoc = state.manifest.associations[0];
-    if (!audio || !assoc) {
+    const allowSilentVideo =
+      (profileId === "video-mp4" || profileId === "video-webm-alpha") &&
+      sticker.audio_mode === "none" &&
+      (isVideoFormat(sticker.format) || sticker.animated);
+
+    if ((!audio || !assoc) && !allowSilentVideo) {
       throw new StikSoundError("unsupported-audio", "Attach an audio clip before exporting.");
     }
-    const audioBytes = state.assets.get(audio.file);
-    if (!audioBytes) {
+    const audioBytes = audio ? state.assets.get(audio.file) : undefined;
+    if (audio && !audioBytes) {
       throw new StikSoundError("package-invalid", "Audio asset missing from workspace.");
     }
 
     const maxAudioMs = this.resolveEffectiveMaxAudioMs(profile.maxAudioMs, maxAudioMsOverride);
     const gifMinMs = this.resolveGifMinDurationMs(sticker, maxAudioMs);
-    validateAudioTrim(assoc, audio.duration_ms, maxAudioMs, gifMinMs);
-    const expectedTrimDurationMs = assoc.end_ms - assoc.start_ms;
 
     if (profileId === "sound-bundle") {
-      const frame = await this.engine.renderSticker(stickerBytes, sticker.edit);
-      const webpBytes = await this.engine.encodeWebp(frame);
-      if (webpBytes.byteLength > LIMITS.MAX_STATIC_WEBP_BYTES) {
-        throw new StikSoundError("sticker-too-large", "Encoded WebP exceeds 100 KB.");
+      if (!audio || !assoc || !audioBytes) {
+        throw new StikSoundError("unsupported-audio", "Attach an audio clip before exporting a sound bundle.");
       }
+      validateAudioTrim(assoc, audio.duration_ms, maxAudioMs, gifMinMs);
+      const expectedTrimDurationMs = assoc.end_ms - assoc.start_ms;
+      const webpBytes =
+        sticker.format === "webp" && sticker.animated && stickerBytes.byteLength <= LIMITS.MAX_ANIMATED_WEBP_BYTES
+          ? new Uint8Array(stickerBytes)
+          : await (async () => {
+              const frame = await this.engine.renderSticker(stickerBytes, sticker.edit);
+              const encoded = await this.engine.encodeWebp(frame);
+              if (encoded.byteLength > LIMITS.MAX_STATIC_WEBP_BYTES) {
+                throw new StikSoundError("sticker-too-large", "Encoded WebP exceeds 100 KB.");
+              }
+              return encoded;
+            })();
       const pcm = await this.engine.renderAudio(audioBytes, {
         start_ms: assoc.start_ms,
         end_ms: assoc.end_ms,
@@ -645,26 +927,43 @@ export class ProjectController {
       };
     }
 
+    let startMs = 0;
+    let endMs = 0;
+    if (audio && assoc) {
+      validateAudioTrim(assoc, audio.duration_ms, maxAudioMs, gifMinMs);
+      startMs = assoc.start_ms;
+      endMs = assoc.end_ms;
+    } else {
+      startMs = sticker.edit.video_start_ms ?? 0;
+      const clipEnd = sticker.edit.video_end_ms ?? Math.min(sticker.duration_ms ?? maxAudioMs, startMs + maxAudioMs);
+      endMs = Math.max(startMs + LIMITS.MIN_TRIM_DURATION_MS, Math.min(clipEnd, startMs + maxAudioMs));
+    }
+    const expectedTrimDurationMs = endMs - startMs;
     const expectedDurationMs = Math.min(maxAudioMs, Math.max(expectedTrimDurationMs, gifMinMs));
 
-    // video-mp4 or video-webm-alpha (primary 10-second video flow)
+    const videoOffsetMs =
+      audio && assoc && audio.source.type === "video-track"
+        ? assoc.start_ms
+        : sticker.edit.video_start_ms ?? 0;
+
+    // video-mp4 or video-webm-alpha (primary 5s/10s video flow)
     const videoResult = await this.engine.renderVideo({
       stickerBytes,
       stickerFormat: sticker.format,
       animated: sticker.animated,
       stickerWidth: sticker.width,
       stickerHeight: sticker.height,
-      // Sound from the clip itself: render the same part of the clip. Other sound: clip from its start.
-      videoOffsetMs: audio.source.type === "video-track" ? assoc.start_ms : 0,
+      videoOffsetMs,
       minDurationMs: expectedDurationMs,
-      audioBytes,
-      audioFormat: audio.format,
-      startMs: assoc.start_ms,
-      endMs: assoc.end_ms,
-      volume: assoc.volume,
+      ...(audio && audioBytes ? { audioBytes, audioFormat: audio.format } : {}),
+      startMs,
+      endMs,
+      ...(assoc?.audio_offset_ms ? { audioOffsetMs: assoc.audio_offset_ms } : {}),
+      volume: assoc?.volume ?? 1,
       matteColor: sticker.edit.matte_color ?? LIMITS.DEFAULT_MATTE_COLOR,
       cropX: sticker.edit.crop_x ?? 0.5,
       cropY: sticker.edit.crop_y ?? 0.5,
+      cropZoom: sticker.edit.crop_zoom ?? 1,
       container: profileId === "video-webm-alpha" ? "webm-alpha" : "mp4"
     });
 

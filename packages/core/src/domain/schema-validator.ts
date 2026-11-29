@@ -11,8 +11,11 @@ const ALLOWED_PROFILES = new Set([
   "video-webm-alpha",
   "sound-bundle",
   "standard-webp",
+  "animated-webp",
   "native-sound-sticker"
 ]);
+const ALLOWED_AUDIO_MODES = new Set(["original", "replaced", "none"]);
+const ALLOWED_SOCIAL_PLATFORMS = new Set(["instagram", "tiktok", "local"]);
 
 export function assertSafeAssetPath(filePath: string): void {
   if (typeof filePath !== "string" || filePath.length === 0) {
@@ -80,7 +83,7 @@ export function validateProjectManifest(raw: unknown): ProjectManifest {
     "root"
   );
 
-  if (raw.schema_version !== "1.0") {
+  if (raw.schema_version !== "1.0" && raw.schema_version !== "2.0") {
     throw new StikSoundError("package-invalid", `Unsupported schema_version: ${String(raw.schema_version)}`);
   }
 
@@ -113,7 +116,21 @@ export function validateProjectManifest(raw: unknown): ProjectManifest {
     if (!isPlainObject(s)) throw new StikSoundError("package-invalid", "Invalid sticker item.");
     assertAllowedKeys(
       s,
-      ["id", "file", "source_name", "format", "width", "height", "has_alpha", "animated", "duration_ms", "edit"],
+      [
+        "id",
+        "file",
+        "source_name",
+        "format",
+        "width",
+        "height",
+        "has_alpha",
+        "animated",
+        "duration_ms",
+        "audio_mode",
+        "has_original_audio",
+        "social_source",
+        "edit"
+      ],
       "sticker"
     );
     if (typeof s.id !== "string" || s.id.length < 4 || s.id.length > 64) {
@@ -150,12 +167,39 @@ export function validateProjectManifest(raw: unknown): ProjectManifest {
     ) {
       throw new StikSoundError("package-invalid", "Invalid sticker.duration_ms.");
     }
+    if (s.audio_mode !== undefined && (typeof s.audio_mode !== "string" || !ALLOWED_AUDIO_MODES.has(s.audio_mode))) {
+      throw new StikSoundError("package-invalid", "Invalid sticker.audio_mode.");
+    }
+    if (s.has_original_audio !== undefined && typeof s.has_original_audio !== "boolean") {
+      throw new StikSoundError("package-invalid", "Invalid sticker.has_original_audio.");
+    }
+    if (s.social_source !== undefined) {
+      if (!isPlainObject(s.social_source)) {
+        throw new StikSoundError("package-invalid", "Invalid sticker.social_source.");
+      }
+      assertAllowedKeys(s.social_source, ["platform", "canonical_url", "video_id", "author", "title"], "socialSource");
+      if (typeof s.social_source.platform !== "string" || !ALLOWED_SOCIAL_PLATFORMS.has(s.social_source.platform)) {
+        throw new StikSoundError("package-invalid", "Invalid sticker.social_source.platform.");
+      }
+    }
     if (!isPlainObject(s.edit)) {
       throw new StikSoundError("package-invalid", "Missing sticker.edit.");
     }
     assertAllowedKeys(
       s.edit,
-      ["fit", "offset_x", "offset_y", "scale", "stroke", "matte_color", "crop_x", "crop_y"],
+      [
+        "fit",
+        "offset_x",
+        "offset_y",
+        "scale",
+        "stroke",
+        "matte_color",
+        "crop_x",
+        "crop_y",
+        "crop_zoom",
+        "video_start_ms",
+        "video_end_ms"
+      ],
       "stickerEdit"
     );
     if (s.edit.fit !== "contain") {
@@ -169,6 +213,33 @@ export function validateProjectManifest(raw: unknown): ProjectManifest {
     }
     if (s.edit.crop_y !== undefined && (typeof s.edit.crop_y !== "number" || s.edit.crop_y < 0 || s.edit.crop_y > 1)) {
       throw new StikSoundError("package-invalid", "Invalid sticker.edit.crop_y.");
+    }
+    if (
+      s.edit.crop_zoom !== undefined &&
+      (typeof s.edit.crop_zoom !== "number" ||
+        !Number.isFinite(s.edit.crop_zoom) ||
+        s.edit.crop_zoom < LIMITS.MIN_CROP_ZOOM ||
+        s.edit.crop_zoom > LIMITS.MAX_CROP_ZOOM)
+    ) {
+      throw new StikSoundError("package-invalid", "Invalid sticker.edit.crop_zoom.");
+    }
+    if (
+      s.edit.video_start_ms !== undefined &&
+      (typeof s.edit.video_start_ms !== "number" ||
+        !Number.isFinite(s.edit.video_start_ms) ||
+        s.edit.video_start_ms < 0 ||
+        s.edit.video_start_ms > LIMITS.MAX_VIDEO_DURATION_MS)
+    ) {
+      throw new StikSoundError("package-invalid", "Invalid sticker.edit.video_start_ms.");
+    }
+    if (
+      s.edit.video_end_ms !== undefined &&
+      (typeof s.edit.video_end_ms !== "number" ||
+        !Number.isFinite(s.edit.video_end_ms) ||
+        s.edit.video_end_ms <= (typeof s.edit.video_start_ms === "number" ? s.edit.video_start_ms : 0) ||
+        s.edit.video_end_ms > LIMITS.MAX_VIDEO_DURATION_MS)
+    ) {
+      throw new StikSoundError("package-invalid", "Invalid sticker.edit.video_end_ms.");
     }
     stickerIds.add(s.id);
   }
@@ -227,7 +298,7 @@ export function validateProjectManifest(raw: unknown): ProjectManifest {
     if (!isPlainObject(asc)) throw new StikSoundError("package-invalid", "Invalid association item.");
     assertAllowedKeys(
       asc,
-      ["id", "sticker_id", "audio_id", "start_ms", "end_ms", "volume", "fade_in_ms", "fade_out_ms"],
+      ["id", "sticker_id", "audio_id", "start_ms", "end_ms", "audio_offset_ms", "volume", "fade_in_ms", "fade_out_ms"],
       "association"
     );
     if (typeof asc.sticker_id !== "string" || !stickerIds.has(asc.sticker_id)) {
@@ -249,6 +320,15 @@ export function validateProjectManifest(raw: unknown): ProjectManifest {
     }
     if (typeof asc.volume !== "number" || asc.volume < 0 || asc.volume > 1) {
       throw new StikSoundError("package-invalid", "Invalid association volume.");
+    }
+    if (
+      asc.audio_offset_ms !== undefined &&
+      (typeof asc.audio_offset_ms !== "number" ||
+        !Number.isInteger(asc.audio_offset_ms) ||
+        asc.audio_offset_ms < 0 ||
+        asc.audio_offset_ms > LIMITS.MAX_AUDIO_TRIM_MS)
+    ) {
+      throw new StikSoundError("package-invalid", "Invalid association audio_offset_ms.");
     }
   }
 

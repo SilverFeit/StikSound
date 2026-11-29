@@ -1,3 +1,16 @@
+pub mod pipeline;
+pub mod probe;
+
+pub use pipeline::{
+    build_social_video_vf, compute_video_square_crop, extract_original_audio_wav,
+    extract_rgba_frames_512, render_social_video_export, resolve_ffmpeg_binaries,
+    SocialVideoEditSpec,
+};
+pub use probe::{
+    analyze_video_file, parse_ffprobe_json, VideoAnalysis, MAX_SOURCE_VIDEO_DURATION_MS,
+    MAX_VIDEO_FRAME_DIMENSION,
+};
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -35,6 +48,8 @@ pub enum VideoEngineError {
     TrimOutOfRange(String),
     #[error("package-invalid: {0}")]
     UnsafePath(String),
+    #[error("unsupported-video: {0}")]
+    UnsupportedVideo(String),
     #[error("encode-failed: {0}")]
     EncodeFailed(String),
 }

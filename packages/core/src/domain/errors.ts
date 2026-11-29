@@ -7,6 +7,10 @@ export type StikSoundErrorCode =
   | "encode-failed"
   | "file-too-large"
   | "url-rejected"
+  | "unsupported-social-resource"
+  | "social-auth-required"
+  | "import-cancelled"
+  | "extractor-unavailable"
   | "remote-unavailable"
   | "trim-out-of-range"
   | "sticker-too-large"
@@ -323,40 +327,192 @@ export const ERROR_CATALOG: Record<StikSoundErrorCode, Record<LocaleCode, Locali
   },
   "url-rejected": {
     es: {
-      title: "Enlace rechazado por seguridad: solo se permiten URLs HTTPS de MyInstants.",
-      action: "Copia el enlace directo de myinstants.com e inténtalo de nuevo."
+      title: "Enlace rechazado por seguridad: solo se permiten URLs HTTPS válidas.",
+      action: "Copia un enlace válido de Instagram, TikTok o MyInstants e inténtalo de nuevo."
     },
     en: {
-      title: "URL rejected by security policy: only HTTPS MyInstants links are allowed.",
-      action: "Copy a valid myinstants.com link and try again."
+      title: "URL rejected by security policy: only valid HTTPS links are allowed.",
+      action: "Copy a valid Instagram, TikTok, or MyInstants link and try again."
     },
     pt: {
-      title: "Link rejeitado por segurança: apenas URLs HTTPS do MyInstants são permitidos.",
-      action: "Copie um link válido de myinstants.com e tente novamente."
+      title: "Link rejeitado por segurança: apenas URLs HTTPS válidos são permitidos.",
+      action: "Copie um link válido do Instagram, TikTok ou MyInstants e tente novamente."
     },
     fr: {
-      title: "URL rejetée par sécurité : seuls les liens HTTPS MyInstants sont autorisés.",
-      action: "Copiez un lien myinstants.com valide et réessayez."
+      title: "URL rejetée par sécurité : seuls les liens HTTPS valides sont autorisés.",
+      action: "Copiez un lien Instagram, TikTok ou MyInstants valide et réessayez."
     },
     de: {
-      title: "URL aus Sicherheitsgründen abgelehnt: Nur HTTPS-Links von MyInstants sind erlaubt.",
-      action: "Kopiere einen gültigen myinstants.com-Link und versuche es erneut."
+      title: "URL aus Sicherheitsgründen abgelehnt: Nur gültige HTTPS-Links sind erlaubt.",
+      action: "Kopiere einen gültigen Instagram-, TikTok- oder MyInstants-Link und versuche es erneut."
     },
     it: {
-      title: "URL rifiutato per sicurezza: sono consentiti solo link HTTPS di MyInstants.",
-      action: "Copia un link myinstants.com valido e riprova."
+      title: "URL rifiutato per sicurezza: sono consentiti solo link HTTPS validi.",
+      action: "Copia un link Instagram, TikTok o MyInstants valido e riprova."
     },
     ru: {
-      title: "Ссылка отклонена политикой безопасности: разрешены только HTTPS-ссылки MyInstants.",
-      action: "Скопируйте корректную ссылку myinstants.com и повторите попытку."
+      title: "Ссылка отклонена политикой безопасности: разрешены только корректные HTTPS-ссылки.",
+      action: "Скопируйте корректную ссылку Instagram, TikTok или MyInstants и повторите попытку."
     },
     zh: {
-      title: "出于安全策略已拒绝该链接：仅允许 MyInstants 的 HTTPS 链接。",
-      action: "请复制有效的 myinstants.com 链接后重试。"
+      title: "出于安全策略已拒绝该链接：仅允许有效的 HTTPS 链接。",
+      action: "请复制有效的 Instagram、TikTok 或 MyInstants 链接后重试。"
     },
     ar: {
-      title: "تم رفض الرابط لأسباب أمنية: يُسمح فقط بروابط HTTPS من MyInstants.",
-      action: "انسخ رابط myinstants.com صالحًا وحاول مرة أخرى."
+      title: "تم رفض الرابط لأسباب أمنية: يُسمح فقط بروابط HTTPS صالحة.",
+      action: "انسخ رابط Instagram أو TikTok أو MyInstants صالحًا وحاول مرة أخرى."
+    }
+  },
+  "unsupported-social-resource": {
+    es: {
+      title: "Este tipo de enlace de Instagram o TikTok no contiene un video público compatible (ej. historias, fotos o transmisiones en vivo).",
+      action: "Pega un enlace de Reel/video público o importa el archivo de video desde tu dispositivo."
+    },
+    en: {
+      title: "This Instagram or TikTok link is not a supported public video (e.g. stories, photo slideshows, or live streams).",
+      action: "Paste a public Reel or video link, or import a local video file from your device."
+    },
+    pt: {
+      title: "Este link do Instagram ou TikTok não é um vídeo público compatível (ex.: stories, fotos ou lives).",
+      action: "Cole um link público de Reel/vídeo ou importe um arquivo de vídeo local."
+    },
+    fr: {
+      title: "Ce lien Instagram ou TikTok ne correspond pas à une vidéo publique prise en charge (stories, photos ou directs).",
+      action: "Collez un lien public de Reel/vidéo ou importez un fichier vidéo local."
+    },
+    de: {
+      title: "Dieser Instagram- oder TikTok-Link ist kein unterstütztes öffentliches Video (z. B. Stories, Fotobeiträge oder Livestreams).",
+      action: "Füge einen öffentlichen Reel-/Videolink ein oder importiere eine lokale Videodatei."
+    },
+    it: {
+      title: "Questo link Instagram o TikTok non è un video pubblico supportato (es. storie, foto o dirette).",
+      action: "Incolla un link pubblico di Reel/video o importa un file video locale."
+    },
+    ru: {
+      title: "Эта ссылка Instagram или TikTok не является поддерживаемым публичным видео (истории, фото или эфиры).",
+      action: "Вставьте публичную ссылку на Reel/видео или импортируйте локальный видеофайл."
+    },
+    zh: {
+      title: "此 Instagram 或 TikTok 链接不是受支持的公开视频（如快拍、图片轮播或直播）。",
+      action: "请粘贴公开的 Reel/视频链接，或从设备导入本地视频文件。"
+    },
+    ar: {
+      title: "رابط Instagram أو TikTok هذا ليس فيديو عامًا مدعومًا (مثل القصص أو الصور أو البث المباشر).",
+      action: "الصق رابط فيديو/Reel عام أو استورد ملف فيديو محلي من جهازك."
+    }
+  },
+  "social-auth-required": {
+    es: {
+      title: "Este video es privado, tiene restricción de edad o la plataforma pidió iniciar sesión.",
+      action: "StikSound no captura tus contraseñas ni cookies. Descarga el video tú mismo e impórtalo con «Video local»."
+    },
+    en: {
+      title: "This video is private, age-restricted, or requires platform sign-in.",
+      action: "StikSound does not extract browser cookies or bypass login walls. Import a local video file instead."
+    },
+    pt: {
+      title: "Este vídeo é privado, restrito por idade ou exige login na plataforma.",
+      action: "O StikSound não coleta cookies nem ignora login. Importe o vídeo usando «Vídeo local»."
+    },
+    fr: {
+      title: "Cette vidéo est privée, soumise à une limite d'âge ou nécessite une connexion.",
+      action: "StikSound ne contourne pas l'authentification. Importez un fichier vidéo local à la place."
+    },
+    de: {
+      title: "Dieses Video ist privat, altersbeschränkt oder erfordert eine Anmeldung.",
+      action: "StikSound umgeht keine Anmeldesperren und liest keine Browser-Cookies aus. Importiere stattdessen eine lokale Videodatei."
+    },
+    it: {
+      title: "Questo video è privato, con limiti d'età o richiede l'accesso alla piattaforma.",
+      action: "StikSound non legge cookie del browser né aggira il login. Importa un file video locale."
+    },
+    ru: {
+      title: "Это видео приватное, имеет возрастные ограничения или требует входа в аккаунт.",
+      action: "StikSound не извлекает cookie браузера и не обходит авторизацию. Импортируйте локальный видеофайл."
+    },
+    zh: {
+      title: "此视频为私密内容、有年龄限制或需要平台登录。",
+      action: "StikSound 不会提取浏览器 Cookie 或绕过登录限制，请改用本地视频文件导入。"
+    },
+    ar: {
+      title: "هذا الفيديو خاص أو مقيد بالعمر أو يتطلب تسجيل الدخول في المنصة.",
+      action: "لا يستخرج StikSound ملفات تعريف الارتباط ولا يتجاوز تسجيل الدخول. استورد ملف فيديو محلي بدلاً من ذلك."
+    }
+  },
+  "import-cancelled": {
+    es: {
+      title: "Importación cancelada.",
+      action: "Todos los archivos temporales se eliminaron correctamente."
+    },
+    en: {
+      title: "Import cancelled.",
+      action: "All temporary files were cleaned up."
+    },
+    pt: {
+      title: "Importação cancelada.",
+      action: "Todos os arquivos temporários foram removidos."
+    },
+    fr: {
+      title: "Importation annulée.",
+      action: "Tous les fichiers temporaires ont été supprimés."
+    },
+    de: {
+      title: "Import abgebrochen.",
+      action: "Alle temporären Dateien wurden bereinigt."
+    },
+    it: {
+      title: "Importazione annullata.",
+      action: "Tutti i file temporanei sono stati rimossi."
+    },
+    ru: {
+      title: "Импорт отменён.",
+      action: "Все временные файлы очищены."
+    },
+    zh: {
+      title: "已取消导入。",
+      action: "所有临时文件均已清理。"
+    },
+    ar: {
+      title: "تم إلغاء الاستيراد.",
+      action: "تم تنظيف جميع الملفات المؤقتة."
+    }
+  },
+  "extractor-unavailable": {
+    es: {
+      title: "El motor opcional de enlaces sociales (yt-dlp) no está instalado todavía.",
+      action: "Instálalo con un clic desde el cuadro de importación o elige un archivo de video local."
+    },
+    en: {
+      title: "The optional social link engine (yt-dlp) is not installed yet.",
+      action: "Install it with one click from the import dialog or choose a local video file."
+    },
+    pt: {
+      title: "O mecanismo opcional de links sociais (yt-dlp) ainda não está instalado.",
+      action: "Instale com um clique no diálogo de importação ou escolha um vídeo local."
+    },
+    fr: {
+      title: "Le moteur optionnel de liens sociaux (yt-dlp) n'est pas encore installé.",
+      action: "Installez-le en un clic depuis la fenêtre d'import ou choisissez une vidéo locale."
+    },
+    de: {
+      title: "Die optionale Social-Link-Engine (yt-dlp) ist noch nicht installiert.",
+      action: "Installiere sie per Klick im Importdialog oder wähle eine lokale Videodatei."
+    },
+    it: {
+      title: "Il motore opzionale per i link social (yt-dlp) non è ancora installato.",
+      action: "Installalo con un clic dalla finestra di importazione o scegli un video locale."
+    },
+    ru: {
+      title: "Дополнительный модуль загрузки ссылок (yt-dlp) ещё не установлен.",
+      action: "Установите его в окне импорта или выберите локальный видеофайл."
+    },
+    zh: {
+      title: "尚未安装可选的社交链接解析引擎（yt-dlp）。",
+      action: "请在导入弹窗中一键安装，或直接选择本地视频文件。"
+    },
+    ar: {
+      title: "محرك الروابط الاجتماعية الاختياري (yt-dlp) غير مثبّت بعد.",
+      action: "ثبّته بنقرة واحدة من نافذة الاستيراد أو اختر ملف فيديو محلي."
     }
   },
   "remote-unavailable": {

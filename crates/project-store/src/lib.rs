@@ -121,7 +121,8 @@ pub fn read_zip_package(zip_bytes: &[u8]) -> Result<HashMap<String, Vec<u8>>, Pr
         .ok_or_else(|| ProjectStoreError::PackageInvalid("Missing manifest.json".to_string()))?;
     let manifest: Value = serde_json::from_slice(manifest_bytes)
         .map_err(|_| ProjectStoreError::PackageInvalid("Invalid manifest JSON".to_string()))?;
-    if manifest.get("schema_version").and_then(Value::as_str) != Some("1.0") {
+    let schema_ver = manifest.get("schema_version").and_then(Value::as_str);
+    if schema_ver != Some("1.0") && schema_ver != Some("2.0") {
         return Err(ProjectStoreError::PackageInvalid(
             "Unsupported or missing schema_version".to_string(),
         ));

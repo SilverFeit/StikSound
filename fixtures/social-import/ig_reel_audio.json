@@ -1,0 +1,25 @@
+{
+  "id": "Chunk8-jurw",
+  "extractor_key": "Instagram",
+  "webpage_url": "https://www.instagram.com/reel/Chunk8-jurw/",
+  "title": "Sample public reel with audio",
+  "uploader": "Sample Creator",
+  "channel": "samplecreator",
+  "duration": 8.42,
+  "width": 1080,
+  "height": 1920,
+  "fps": 30.0,
+  "vcodec": "avc1.64002a",
+  "acodec": "mp4a.40.2",
+  "thumbnail": "https://scontent.cdninstagram.com/sample_thumb.jpg",
+  "formats": [
+    {
+      "format_id": "1",
+      "ext": "mp4",
+      "width": 1080,
+      "height": 1920,
+      "vcodec": "avc1.64002a",
+      "acodec": "mp4a.40.2"
+    }
+  ]
+}

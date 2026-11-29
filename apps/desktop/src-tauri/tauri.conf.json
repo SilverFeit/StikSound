@@ -11,16 +11,16 @@
     "windows": [
       {
         "title": "StikSound",
-        "width": 440,
-        "height": 540,
+        "width": 480,
+        "height": 640,
         "center": true,
         "resizable": true,
-        "minWidth": 360,
-        "minHeight": 460
+        "minWidth": 380,
+        "minHeight": 520
       }
     ],
     "security": {
-      "csp": "default-src 'self' blob: data:; img-src 'self' blob: data:; media-src 'self' blob: data:; connect-src https://www.myinstants.com https://myinstants.com https://api.github.com; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+      "csp": "default-src 'self' blob: data:; img-src 'self' blob: data: stiksound-job: http://stiksound-job.localhost https://stiksound-job.localhost; media-src 'self' blob: data: stiksound-job: http://stiksound-job.localhost https://stiksound-job.localhost; connect-src https://www.myinstants.com https://myinstants.com https://api.github.com; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
     }
   },
   "bundle": {

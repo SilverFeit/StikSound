@@ -1,0 +1,442 @@
+use std::fs;
+use std::io::{Cursor, Read, Write};
+use std::path::{Component, Path, PathBuf};
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use tokio::process::Command;
+use url::Url;
+use zip::ZipArchive;
+
+use crate::dns_guard::build_dns_pinned_client;
+use crate::error::SocialImportError;
+
+const MAX_TOOL_ARCHIVE_BYTES: usize = 90 * 1024 * 1024;
+const ALLOWED_TOOL_HOSTS: &[&str] = &[
+    "github.com",
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+];
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExtractorToolStatus {
+    pub available: bool,
+    pub source: String, // "managed" | "system" | "missing"
+    pub path: Option<String>,
+    pub version: Option<String>,
+}
+
+/// Computes lowercase hex SHA-256 of bytes.
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    let digest = hasher.finalize();
+    let mut out = String::with_capacity(64);
+    for b in digest {
+        out.push_str(&format!("{b:02x}"));
+    }
+    out
+}
+
+/// Parses a `SHA2-256SUMS` file and verifies that `target_filename` matches `bytes`.
+pub fn verify_sha256_manifest(
+    sums_text: &str,
+    target_filename: &str,
+    bytes: &[u8],
+) -> Result<(), SocialImportError> {
+    let expected = sums_text
+        .lines()
+        .find_map(|line| {
+            let mut parts = line.split_whitespace();
+            let hash = parts.next()?;
+            let name = parts.next()?.trim_start_matches('*');
+            if name == target_filename && hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+                Some(hash.to_ascii_lowercase())
+            } else {
+                None
+            }
+        })
+        .ok_or_else(|| {
+            SocialImportError::RemoteUnavailable(format!(
+                "SHA2-256SUMS missing entry for {target_filename}"
+            ))
+        })?;
+
+    let actual = sha256_hex(bytes);
+    if actual != expected {
+        return Err(SocialImportError::RemoteUnavailable(format!(
+            "SHA-256 mismatch for {target_filename}: expected {expected}, got {actual}"
+        )));
+    }
+    Ok(())
+}
+
+/// Scrubs cookies, auth headers, and query strings from diagnostic log lines.
+pub fn scrub_log_line(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for token in raw.split_whitespace() {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        let lower = token.to_ascii_lowercase();
+        if lower.contains("sessionid=")
+            || lower.contains("csrftoken=")
+            || lower.contains("cookie:")
+            || lower.contains("authorization:")
+            || lower.contains("bearer")
+        {
+            out.push_str("[REDACTED]");
+        } else if token.starts_with("http://") || token.starts_with("https://") {
+            out.push_str(&crate::url_resolver::redact_url_for_log(token));
+        } else {
+            out.push_str(token);
+        }
+    }
+    out
+}
+
+/// Configures a `tokio::process::Command` with process-group isolation (Unix),
+/// `CREATE_NO_WINDOW` (Windows), and a scrubbed temporary working environment.
+pub fn configure_isolated_command(binary: &Path, temp_dir: &Path) -> Command {
+    let mut cmd = Command::new(binary);
+    cmd.kill_on_drop(true);
+    cmd.env("TMPDIR", temp_dir);
+    cmd.env("TEMP", temp_dir);
+    cmd.env("TMP", temp_dir);
+    // Explicitly remove proxy/cookie-like overrides if unintended
+    cmd.env_remove("YT_DLP_CONFIG");
+
+    #[cfg(unix)]
+    {
+        cmd.process_group(0);
+    }
+
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+
+    cmd
+}
+
+/// Kills a spawned process and its process group / subtree immediately.
+pub async fn kill_child_tree(child: &mut tokio::process::Child) {
+    #[cfg(unix)]
+    if let Some(pid) = child.id() {
+        extern "C" {
+            fn kill(pid: i32, sig: i32) -> i32;
+        }
+        // Negative PID sends SIGKILL to the entire process group created via process_group(0)
+        unsafe {
+            kill(-(pid as i32), 9);
+        }
+    }
+
+    #[cfg(windows)]
+    if let Some(pid) = child.id() {
+        let _ = std::process::Command::new("taskkill")
+            .args(["/PID", &pid.to_string(), "/T", "/F"])
+            .status();
+    }
+
+    let _ = child.kill().await;
+    let _ = child.wait().await;
+}
+
+/// Manages discovery and opt-in SHA-256-verified installation of the standalone `--onedir` yt-dlp tool.
+#[derive(Debug, Clone)]
+pub struct ToolManager {
+    tools_root: PathBuf,
+}
+
+impl ToolManager {
+    pub fn new(tools_root: PathBuf) -> Self {
+        Self { tools_root }
+    }
+
+    pub fn managed_ytdlp_dir(&self) -> PathBuf {
+        self.tools_root.join("yt-dlp")
+    }
+
+    pub fn managed_ytdlp_binary(&self) -> PathBuf {
+        let dir = self.managed_ytdlp_dir();
+        if cfg!(target_os = "windows") {
+            dir.join("yt-dlp.exe")
+        } else if cfg!(target_os = "macos") {
+            let onedir = dir.join("yt-dlp_macos");
+            if onedir.exists() {
+                onedir
+            } else {
+                dir.join("yt-dlp")
+            }
+        } else {
+            dir.join("yt-dlp")
+        }
+    }
+
+    pub fn resolve_ytdlp_binary(&self) -> Option<(PathBuf, &'static str)> {
+        if let Ok(explicit) = std::env::var("STIKSOUND_YTDLP") {
+            let trimmed = explicit.trim();
+            if !trimmed.is_empty() {
+                let p = PathBuf::from(trimmed);
+                if p.is_file() {
+                    return Some((p, "env"));
+                }
+            }
+        }
+        let managed = self.managed_ytdlp_binary();
+        if managed.is_file() {
+            return Some((managed, "managed"));
+        }
+        if let Some(sys) = find_on_path(if cfg!(target_os = "windows") {
+            "yt-dlp.exe"
+        } else {
+            "yt-dlp"
+        }) {
+            return Some((sys, "system"));
+        }
+        None
+    }
+
+    pub async fn status(&self) -> ExtractorToolStatus {
+        let Some((bin, source)) = self.resolve_ytdlp_binary() else {
+            return ExtractorToolStatus {
+                available: false,
+                source: "missing".to_string(),
+                path: None,
+                version: None,
+            };
+        };
+
+        let ver = Command::new(&bin)
+            .arg("--version")
+            .output()
+            .await
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .filter(|s| !s.is_empty());
+
+        ExtractorToolStatus {
+            available: ver.is_some(),
+            source: source.to_string(),
+            path: Some(bin.to_string_lossy().into_owned()),
+            version: ver,
+        }
+    }
+
+    /// Opt-in download of the official yt-dlp `--onedir` archive, verified via `SHA2-256SUMS`.
+    pub async fn install_managed_ytdlp(&self) -> Result<ExtractorToolStatus, SocialImportError> {
+        let asset_name = if cfg!(target_os = "windows") {
+            if cfg!(target_arch = "aarch64") {
+                "yt-dlp_win_arm64.zip"
+            } else {
+                "yt-dlp_win.zip"
+            }
+        } else if cfg!(target_os = "macos") {
+            "yt-dlp_macos.zip"
+        } else if cfg!(target_arch = "aarch64") {
+            "yt-dlp_linux_aarch64.zip"
+        } else {
+            "yt-dlp_linux.zip"
+        };
+
+        let sums_url = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/SHA2-256SUMS";
+        let asset_url =
+            format!("https://github.com/yt-dlp/yt-dlp/releases/latest/download/{asset_name}");
+
+        let sums_bytes = download_allowlisted_asset(sums_url, 256 * 1024).await?;
+        let sums_text = String::from_utf8(sums_bytes).map_err(|_| {
+            SocialImportError::RemoteUnavailable("Invalid UTF-8 in SHA2-256SUMS".to_string())
+        })?;
+        let archive_bytes = download_allowlisted_asset(&asset_url, MAX_TOOL_ARCHIVE_BYTES).await?;
+        verify_sha256_manifest(&sums_text, asset_name, &archive_bytes)?;
+
+        let staging = self.tools_root.join(format!("yt-dlp-staging-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&staging);
+        fs::create_dir_all(&staging)
+            .map_err(|e| SocialImportError::Internal(format!("Create staging dir: {e}")))?;
+
+        extract_safe_tool_zip(&archive_bytes, &staging)?;
+
+        let final_dir = self.managed_ytdlp_dir();
+        let backup_dir = self.tools_root.join(format!("yt-dlp-old-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&backup_dir);
+        if final_dir.exists() {
+            let _ = fs::rename(&final_dir, &backup_dir);
+        }
+        if let Err(e) = fs::rename(&staging, &final_dir) {
+            if backup_dir.exists() {
+                let _ = fs::rename(&backup_dir, &final_dir);
+            }
+            let _ = fs::remove_dir_all(&staging);
+            return Err(SocialImportError::Internal(format!("Install swap failed: {e}")));
+        }
+        let _ = fs::remove_dir_all(&backup_dir);
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let bin = self.managed_ytdlp_binary();
+            if bin.exists() {
+                let _ = fs::set_permissions(&bin, fs::Permissions::from_mode(0o755));
+            }
+        }
+
+        Ok(self.status().await)
+    }
+}
+
+async fn download_allowlisted_asset(
+    initial_url: &str,
+    max_bytes: usize,
+) -> Result<Vec<u8>, SocialImportError> {
+    let client = build_dns_pinned_client("StikSound/2.0", Duration::from_secs(90))
+        .map_err(|e| SocialImportError::RemoteUnavailable(format!("HTTP client failed: {e}")))?;
+    let mut current = Url::parse(initial_url)
+        .map_err(|_| SocialImportError::UrlRejected("Malformed tool URL".to_string()))?;
+
+    for hop in 0..=4 {
+        let host = current
+            .host_str()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        if current.scheme() != "https" || !ALLOWED_TOOL_HOSTS.contains(&host.as_str()) {
+            return Err(SocialImportError::UrlRejected(format!(
+                "Disallowed tool download host: {host}"
+            )));
+        }
+        let resp = client
+            .get(current.as_str())
+            .send()
+            .await
+            .map_err(|e| SocialImportError::RemoteUnavailable(format!("Tool download failed: {e}")))?;
+
+        if resp.status().is_redirection() {
+            if hop == 4 {
+                return Err(SocialImportError::UrlRejected("Too many redirects".to_string()));
+            }
+            let loc = resp
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .and_then(|v| v.to_str().ok())
+                .ok_or_else(|| SocialImportError::UrlRejected("Missing Location".to_string()))?;
+            current = current
+                .join(loc)
+                .map_err(|_| SocialImportError::UrlRejected("Invalid redirect".to_string()))?;
+            continue;
+        }
+        if !resp.status().is_success() {
+            return Err(SocialImportError::RemoteUnavailable(format!(
+                "HTTP {} downloading tool",
+                resp.status().as_u16()
+            )));
+        }
+        let bytes = resp
+            .bytes()
+            .await
+            .map_err(|e| SocialImportError::RemoteUnavailable(format!("Read body failed: {e}")))?;
+        if bytes.len() > max_bytes {
+            return Err(SocialImportError::FileTooLarge("Tool archive exceeds size limit".to_string()));
+        }
+        return Ok(bytes.to_vec());
+    }
+    Err(SocialImportError::UrlRejected("Redirect limit exceeded".to_string()))
+}
+
+fn extract_safe_tool_zip(zip_bytes: &[u8], dest: &Path) -> Result<(), SocialImportError> {
+    let mut archive = ZipArchive::new(Cursor::new(zip_bytes))
+        .map_err(|e| SocialImportError::Internal(format!("Invalid tool zip: {e}")))?;
+    let mut total_uncompressed: u64 = 0;
+    const MAX_EXTRACTED_BYTES: u64 = 250 * 1024 * 1024;
+
+    for i in 0..archive.len() {
+        let mut entry = archive
+            .by_index(i)
+            .map_err(|e| SocialImportError::Internal(format!("Zip entry read: {e}")))?;
+        let rel = entry.name().to_string();
+        let rel_path = Path::new(&rel);
+        if rel_path.components().any(|c| {
+            matches!(
+                c,
+                Component::ParentDir | Component::RootDir | Component::Prefix(_)
+            )
+        }) {
+            return Err(SocialImportError::Internal(format!(
+                "Unsafe zip path in tool archive: {rel}"
+            )));
+        }
+        let out_path = dest.join(rel_path);
+        if entry.is_dir() {
+            fs::create_dir_all(&out_path)
+                .map_err(|e| SocialImportError::Internal(format!("Create dir: {e}")))?;
+            continue;
+        }
+        if let Some(parent) = out_path.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| SocialImportError::Internal(format!("Create parent: {e}")))?;
+        }
+        let mut buf = Vec::new();
+        let mut limited = (&mut entry).take(MAX_EXTRACTED_BYTES + 1);
+        limited
+            .read_to_end(&mut buf)
+            .map_err(|e| SocialImportError::Internal(format!("Extract read: {e}")))?;
+        total_uncompressed = total_uncompressed.saturating_add(buf.len() as u64);
+        if total_uncompressed > MAX_EXTRACTED_BYTES {
+            return Err(SocialImportError::FileTooLarge(
+                "Tool archive expanded beyond 250 MiB limit".to_string(),
+            ));
+        }
+        let mut out_file = fs::File::create(&out_path)
+            .map_err(|e| SocialImportError::Internal(format!("Create file: {e}")))?;
+        out_file
+            .write_all(&buf)
+            .map_err(|e| SocialImportError::Internal(format!("Write file: {e}")))?;
+
+        #[cfg(unix)]
+        if let Some(mode) = entry.unix_mode() {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&out_path, fs::Permissions::from_mode(mode & 0o777));
+        }
+    }
+    Ok(())
+}
+
+fn find_on_path(binary_name: &str) -> Option<PathBuf> {
+    let path_var = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path_var) {
+        let candidate = dir.join(binary_name);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn verifies_sha256_manifest_and_rejects_tampering() {
+        let payload = b"stiksound-test-binary";
+        let digest = sha256_hex(payload);
+        let sums = format!("{digest}  yt-dlp_macos.zip\n");
+        assert!(verify_sha256_manifest(&sums, "yt-dlp_macos.zip", payload).is_ok());
+        assert!(verify_sha256_manifest(&sums, "yt-dlp_macos.zip", b"tampered").is_err());
+        assert!(verify_sha256_manifest(&sums, "missing.zip", payload).is_err());
+    }
+
+    #[test]
+    fn scrubs_sensitive_tokens_from_logs() {
+        let cleaned = scrub_log_line(
+            "GET https://www.instagram.com/reel/abc/?igsh=secret Cookie: sessionid=12345 Authorization: Bearer xyz",
+        );
+        assert!(!cleaned.contains("igsh=secret"));
+        assert!(!cleaned.contains("sessionid=12345"));
+        assert!(cleaned.contains("[REDACTED]"));
+        assert!(cleaned.contains("https://www.instagram.com/reel/abc/"));
+    }
+}

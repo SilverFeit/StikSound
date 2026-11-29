@@ -5,6 +5,7 @@ import {
   computeSquareCrop,
   isVideoFormat,
   type AudioProbeInfo,
+  type ExtractedAudioTrack,
   type ImageProbeInfo,
   type MediaEngine,
   type PcmMono48k,
@@ -151,29 +152,22 @@ export class WebMediaEngine implements MediaEngine {
     return sniffImageHeader(bytes);
   }
 
-  /** Video stickers: the clip's sound as mono WAV, or silence of the clip's length. */
+  /** Video stickers: the clip's sound as mono WAV, or explicit `{ hasAudio: false }` when silent. */
   public async extractAudioTrack(
     videoBytes: Uint8Array,
-    durationMs: number
-  ): Promise<{ wavBytes: Uint8Array; silent: boolean }> {
+    _durationMs: number
+  ): Promise<ExtractedAudioTrack> {
     try {
       const { samples, sampleRate } = await this.decodeToMonoSamples(videoBytes);
       const totalMs = Math.floor((samples.length / sampleRate) * 1000);
       if (totalMs >= LIMITS.MIN_AUDIO_DURATION_MS) {
         const pcm = trimPcmSamples(samples, sampleRate, 0, totalMs, 1, Number.MAX_SAFE_INTEGER);
-        return { wavBytes: encodeWavBytes(pcm), silent: false };
+        return { hasAudio: true, wavBytes: encodeWavBytes(pcm), silent: false };
       }
     } catch {
-      // No sound track, or this browser cannot read it: fall through to silence.
+      // No sound track, or this browser cannot read it: explicitly report no audio without generating fake silence.
     }
-    const ms = Math.max(LIMITS.MIN_AUDIO_DURATION_MS, Math.round(durationMs));
-    const silence: PcmMono48k = {
-      sampleRate: 48000,
-      channels: 1,
-      samples: new Float32Array(Math.round(ms * 48)),
-      durationMs: ms
-    };
-    return { wavBytes: encodeWavBytes(silence), silent: true };
+    return { hasAudio: false, silent: true };
   }
 
   /** Width/height of the sticker source: sniffed for images, from the request (or a probe) for clips. */
@@ -502,11 +496,18 @@ export class WebMediaEngine implements MediaEngine {
     audioConfig: AudioEncoderConfig,
     outputSize: number
   ): Promise<VideoRenderResult> {
-    const rawPcm = await this.renderAudio(request.audioBytes, {
-      start_ms: request.startMs,
-      end_ms: request.endMs,
-      volume: request.volume
-    });
+    const rawPcm: PcmMono48k = request.audioBytes
+      ? await this.renderAudio(request.audioBytes, {
+          start_ms: request.startMs,
+          end_ms: request.endMs,
+          volume: request.volume
+        })
+      : {
+          sampleRate: 48000,
+          channels: 1,
+          samples: new Float32Array(Math.max(4800, Math.round((durationMs / 1000) * 48000))),
+          durationMs
+        };
     const pcm = this.padPcmToDuration(rawPcm, durationMs);
 
     const isWebm = request.container === "webm-alpha";
@@ -662,11 +663,18 @@ export class WebMediaEngine implements MediaEngine {
     let imgUrl = "";
 
     try {
-      const rawPcm = await this.renderAudio(request.audioBytes, {
-        start_ms: request.startMs,
-        end_ms: request.endMs,
-        volume: request.volume
-      });
+      const rawPcm: PcmMono48k = request.audioBytes
+        ? await this.renderAudio(request.audioBytes, {
+            start_ms: request.startMs,
+            end_ms: request.endMs,
+            volume: request.volume
+          })
+        : {
+            sampleRate: 48000,
+            channels: 1,
+            samples: new Float32Array(Math.max(4800, Math.round((durationMs / 1000) * 48000))),
+            durationMs
+          };
       const pcm = this.padPcmToDuration(rawPcm, durationMs);
 
       const size = await this.stickerSize(request);

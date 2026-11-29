@@ -1,7 +1,8 @@
 export const LIMITS = {
   MAX_IMAGE_BYTES: 20 * 1024 * 1024, // 20 MB (NFR-014)
-  MAX_VIDEO_BYTES: 100 * 1024 * 1024, // 100 MB short clip used as a sticker
-  MAX_VIDEO_DURATION_MS: 60_000, // 60 s input clip; export uses the 5 s or 10 s preset
+  MAX_VIDEO_BYTES: 100 * 1024 * 1024, // 100 MB video source cap (NFR-204)
+  MAX_VIDEO_DURATION_MS: 180_000, // 180 s input clip (Reels/TikTok); export uses 5 s or 10 s preset (NFR-205)
+  MAX_VIDEO_DIMENSION: 4096, // 4K UHD frame bound (NFR-206)
   MAX_AUDIO_BYTES: 25 * 1024 * 1024, // 25 MB (NFR-014)
   MAX_AUDIO_DURATION_MS: 180_000, // 3 minutes (NFR-014)
   MIN_AUDIO_DURATION_MS: 100,
@@ -20,8 +21,13 @@ export const LIMITS = {
   STICKER_DIMENSION_PX: 512,
   MAX_AUDIO_TRIM_MS: 10_000,
   AUDIO_DURATION_PRESETS: [5_000, 10_000] as const,
-  MAX_STATIC_WEBP_BYTES: 102_400, // 100 KB
+  MAX_STATIC_WEBP_BYTES: 102_400, // 100 KiB (WhatsApp StickerPackValidator)
+  MAX_ANIMATED_WEBP_BYTES: 512_000, // 500 KiB (WhatsApp StickerPackValidator)
+  MIN_ANIMATED_WEBP_FRAME_MS: 8, // 8 ms minimum frame duration
+  MIN_CROP_ZOOM: 1.0,
+  MAX_CROP_ZOOM: 4.0,
   MAX_REDIRECTS: 2,
+  MAX_SOCIAL_REDIRECTS: 4,
   FETCH_TIMEOUT_MS: 20_000,
   WAVEFORM_BUCKETS: 1024,
   OPUS_SAMPLE_RATE: 48_000,

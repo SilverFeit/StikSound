@@ -346,4 +346,92 @@ describe("packages/core domain and use cases", () => {
     proj = await ctrl.importSticker(proj, new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61]), "anim.gif");
     await expect(ctrl.exportProject(proj, "standard-webp")).rejects.toThrowError(/animated-webp-unsupported/);
   });
+
+  it("supports StikSound 2.0 crop zoom, exact 512 mode, silent videos without artificial audio (Scenario B), and animated-webp export", async () => {
+    // Crop zoom + forceExact512 parity
+    expect(computeSquareCrop(1080, 1920, 0.5, 0.5, 2.0, true)).toEqual({
+      srcX: 270,
+      srcY: 690,
+      cropSide: 540,
+      outputSize: 512
+    });
+    expect(computeSquareCrop(360, 640, 0.5, 0.5, 1.0, true)).toEqual({
+      srcX: 0,
+      srcY: 140,
+      cropSide: 360,
+      outputSize: 512
+    });
+
+    // Scenario B: silent video imports with zero synthetic AudioAsset
+    const silentEngine = makeFakeEngine({
+      async probeImage() {
+        return {
+          format: "mp4",
+          width: 1080,
+          height: 1920,
+          has_alpha: false,
+          animated: true,
+          frame_count: 90,
+          duration_ms: 6_000
+        };
+      },
+      async extractAudioTrack() {
+        return { hasAudio: false, silent: true };
+      },
+      async encodeAnimatedWebp() {
+        return new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x10, 0, 0, 0, 0x57, 0x45, 0x42, 0x50]);
+      }
+    });
+    const ctrl = new ProjectController(silentEngine);
+    let proj = createProject("SilentReel");
+    proj = await ctrl.importSticker(proj, new Uint8Array([0, 0, 0, 0x18, 0x66, 0x74, 0x79, 0x70]), "reel.mp4");
+    expect(proj.manifest.audios).toHaveLength(0);
+    expect(proj.manifest.associations).toHaveLength(0);
+    expect(proj.manifest.stickers[0]!.audio_mode).toBe("none");
+    expect(proj.manifest.stickers[0]!.has_original_audio).toBe(false);
+
+    // Export animated-webp and silent video-mp4 succeed; sound-bundle requires audio
+    const animWebp = await ctrl.exportProject(proj, "animated-webp", 5_000);
+    expect(animWebp.profile).toBe("animated-webp");
+    expect(animWebp.fileName).toBe("silentreel-animated.webp");
+
+    const silentMp4 = await ctrl.exportProject(proj, "video-mp4", 5_000);
+    expect(silentMp4.profile).toBe("video-mp4");
+    expect(silentMp4.durationMs).toBe(5_000);
+
+    await expect(ctrl.exportProject(proj, "sound-bundle")).rejects.toThrowError(/unsupported-audio/);
+
+    // Commit animated WebP without retaining source mp4 & verify .stiksound.zip round-trip
+    const webpEngine = makeFakeEngine({
+      async probeImage() {
+        return {
+          format: "webp",
+          width: 512,
+          height: 512,
+          has_alpha: true,
+          animated: true,
+          frame_count: 60,
+          duration_ms: 5_000
+        };
+      }
+    });
+    const webpCtrl = new ProjectController(webpEngine);
+    const committed = await webpCtrl.importCommittedAnimatedSticker(
+      createProject("TikTokAnim"),
+      new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x10, 0, 0, 0, 0x57, 0x45, 0x42, 0x50]),
+      {
+        sourceName: "tiktok_123.webp",
+        durationMs: 5_000,
+        audioMode: "none",
+        hasOriginalAudio: false,
+        socialSource: { platform: "tiktok", video_id: "123" }
+      }
+    );
+    expect(committed.manifest.schema_version).toBe("2.0");
+    const saved = await webpCtrl.saveProject(committed);
+    const reopened = await webpCtrl.openProject(saved);
+    expect(reopened.manifest.stickers[0]!.format).toBe("webp");
+    expect(reopened.manifest.stickers[0]!.animated).toBe(true);
+    expect(reopened.manifest.stickers[0]!.social_source?.platform).toBe("tiktok");
+  });
 });

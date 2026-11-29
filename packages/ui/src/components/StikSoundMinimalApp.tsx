@@ -11,6 +11,7 @@ import {
   isVideoFormat,
   resetProject,
   stickerMimeType,
+  type AudioMode,
   type ExportArtifact,
   type ExportProfileId,
   type LocaleCode,
@@ -27,8 +28,17 @@ import itLocale from "../locales/it.json";
 import ptLocale from "../locales/pt.json";
 import ruLocale from "../locales/ru.json";
 import zhLocale from "../locales/zh.json";
+import {
+  detectSocialPlatformHint,
+  type ImportedVideoJob,
+  type SocialVideoBridge
+} from "../social-video-types";
 import { checkLatestRelease, type ReleaseInfo } from "../update-checker";
+import { AudioModeSelector } from "./AudioModeSelector";
+import { SocialVideoImportModal } from "./SocialVideoImportModal";
+import { SquareCropStage } from "./SquareCropStage";
 import { TimelineTrimBar } from "./TimelineTrimBar";
+import { VideoTrimTimeline } from "./VideoTrimTimeline";
 
 export type ShareOutcome = "shared" | "cancelled" | "needs-tap";
 
@@ -46,6 +56,8 @@ export interface ShellBridge {
   openInTab?(): Promise<void> | void;
   /** Chrome extension popup: open StikSound docked in the browser Side Panel. */
   openSidePanel?(): Promise<void> | void;
+  /** Desktop 2.0: social & local video ephemeral pipeline bridge (Tauri IPC). */
+  socialVideo?: SocialVideoBridge;
 }
 
 export interface PlatformOptions {
@@ -137,6 +149,32 @@ export const StikSoundMinimalApp: React.FC<StikSoundMinimalAppProps> = ({
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [availableUpdate, setAvailableUpdate] = useState<ReleaseInfo | null>(null);
+  // StikSound 2.0: Social & local ephemeral video editor state
+  const [socialModalOpen, setSocialModalOpen] = useState(false);
+  const [socialInitialUrl, setSocialInitialUrl] = useState("");
+  const [activeVideoJob, setActiveVideoJob] = useState<ImportedVideoJob | null>(null);
+  const [videoStartMs, setVideoStartMs] = useState(0);
+  const [videoEndMs, setVideoEndMs] = useState(5000);
+  const [videoCropX, setVideoCropX] = useState(0.5);
+  const [videoCropY, setVideoCropY] = useState(0.5);
+  const [videoCropZoom, setVideoCropZoom] = useState(1);
+  const [videoAudioMode, setVideoAudioMode] = useState<AudioMode>("none");
+  const [videoAudioOffsetMs, setVideoAudioOffsetMs] = useState(0);
+  const [videoIsPlaying, setVideoIsPlaying] = useState(true);
+  const socialVideoRef = useRef<HTMLVideoElement | null>(null);
+  const activeVideoJobIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    activeVideoJobIdRef.current = activeVideoJob?.job_id ?? null;
+  }, [activeVideoJob]);
+
+  useEffect(() => {
+    return () => {
+      if (activeVideoJobIdRef.current && shell.socialVideo) {
+        void shell.socialVideo.cancelJob(activeVideoJobIdRef.current).catch(() => undefined);
+      }
+    };
+  }, [shell.socialVideo]);
 
   useEffect(() => {
     if (checkForUpdate === false) {
@@ -262,8 +300,150 @@ export const StikSoundMinimalApp: React.FC<StikSoundMinimalAppProps> = ({
     [locale]
   );
 
+  const clearActiveVideoJob = useCallback(() => {
+    const prevId = activeVideoJobIdRef.current;
+    if (prevId && shell.socialVideo) {
+      void shell.socialVideo.cancelJob(prevId).catch(() => undefined);
+    }
+    setActiveVideoJob(null);
+    setVideoIsPlaying(false);
+  }, [shell.socialVideo]);
+
+  const handleVideoJobImported = useCallback(
+    (job: ImportedVideoJob) => {
+      stopPlayback();
+      const prevId = activeVideoJobIdRef.current;
+      if (prevId && prevId !== job.job_id && shell.socialVideo) {
+        void shell.socialVideo.cancelJob(prevId).catch(() => undefined);
+      }
+      setSocialModalOpen(false);
+      setReadyArtifact(null);
+      setDownloadMenuOpen(false);
+      setMenuOpen(false);
+      setErrorMessage(null);
+      setActiveVideoJob(job);
+      setVideoStartMs(0);
+      const initialEnd = Math.max(
+        LIMITS.MIN_TRIM_DURATION_MS,
+        Math.min(job.analysis.duration_ms, maxDurationMs)
+      );
+      setVideoEndMs(initialEnd);
+      setVideoCropX(0.5);
+      setVideoCropY(0.5);
+      setVideoCropZoom(1);
+      setVideoAudioOffsetMs(0);
+      if (job.analysis.has_audio) {
+        setVideoAudioMode("original");
+        setStatusMessage(null);
+      } else {
+        setVideoAudioMode("none");
+        setStatusMessage(copy.socialNoAudioBadge);
+      }
+      setVideoIsPlaying(true);
+    },
+    [stopPlayback, shell.socialVideo, maxDurationMs, copy.socialNoAudioBadge]
+  );
+
+  // Keep the ephemeral social video preview looped strictly inside [videoStartMs, videoEndMs].
+  useEffect(() => {
+    const el = socialVideoRef.current;
+    if (!el || !activeVideoJob) return;
+    const startSec = videoStartMs / 1000;
+    const endSec = Math.max(startSec + 0.1, videoEndMs / 1000);
+    const onTime = () => {
+      if (el.currentTime < startSec - 0.05 || el.currentTime >= endSec) {
+        el.currentTime = startSec;
+      }
+    };
+    el.currentTime = startSec;
+    el.addEventListener("timeupdate", onTime);
+    return () => el.removeEventListener("timeupdate", onTime);
+  }, [activeVideoJob, videoStartMs, videoEndMs]);
+
+  const toggleVideoJobPlay = useCallback(() => {
+    const el = socialVideoRef.current;
+    if (!el || !activeVideoJob) return;
+    if (!el.paused) {
+      el.pause();
+      stopPlayback();
+      setVideoIsPlaying(false);
+      return;
+    }
+    el.currentTime = videoStartMs / 1000;
+    el.play().catch(() => undefined);
+    setVideoIsPlaying(true);
+
+    // If user chose Replace Audio and has loaded a replacement track, sync it from offset
+    if (videoAudioMode === "replaced" && audio && assoc) {
+      const bytes = project.assets.get(audio.file);
+      if (bytes && typeof Audio !== "undefined" && typeof URL.createObjectURL === "function") {
+        stopPlayback();
+        const blob = new Blob([bytes.slice().buffer], { type: audioMimeType(audio.format) });
+        const url = URL.createObjectURL(blob);
+        const audioEl = new Audio(url);
+        audioEl.currentTime = assoc.start_ms / 1000;
+        audioElRef.current = audioEl;
+        setIsPlaying(true);
+        const clipDur = Math.max(100, videoEndMs - videoStartMs);
+        const delayMs = Math.min(videoAudioOffsetMs, clipDur);
+        const startAudio = () => {
+          audioEl.play().catch(() => undefined);
+          playbackTimerRef.current = window.setTimeout(() => {
+            URL.revokeObjectURL(url);
+            stopPlayback();
+          }, Math.max(100, Math.min(assoc.end_ms - assoc.start_ms, clipDur - delayMs)));
+        };
+        if (delayMs > 0) {
+          playbackTimerRef.current = window.setTimeout(startAudio, delayMs);
+        } else {
+          startAudio();
+        }
+      }
+    }
+  }, [
+    activeVideoJob,
+    videoStartMs,
+    videoEndMs,
+    videoAudioMode,
+    videoAudioOffsetMs,
+    audio,
+    assoc,
+    project.assets,
+    stopPlayback
+  ]);
+
+  const handleVideoStepFrame = useCallback(
+    (deltaMs: number) => {
+      const el = socialVideoRef.current;
+      if (!el || !activeVideoJob) return;
+      el.pause();
+      setVideoIsPlaying(false);
+      const minSec = videoStartMs / 1000;
+      const maxSec = videoEndMs / 1000;
+      const next = Math.max(minSec, Math.min(maxSec, el.currentTime + deltaMs / 1000));
+      el.currentTime = next;
+    },
+    [activeVideoJob, videoStartMs, videoEndMs]
+  );
+
   const importStickerBytes = useCallback(
-    async (bytes: Uint8Array, name: string) => {
+    async (bytes: Uint8Array, name: string, rawFile?: File) => {
+      // On Desktop with socialVideo bridge, route local video files through the FFmpeg ephemeral pipeline
+      if (shell.socialVideo && rawFile && (rawFile.type.startsWith("video/") || /\.(mp4|mov|m4v|webm)$/i.test(name))) {
+        setIsBusy(true);
+        setErrorMessage(null);
+        setStatusMessage(null);
+        try {
+          const job = await shell.socialVideo.importLocalVideo(rawFile);
+          handleVideoJobImported(job);
+        } catch (err) {
+          handleError(err);
+        } finally {
+          setIsBusy(false);
+        }
+        return;
+      }
+      clearActiveVideoJob();
       setIsBusy(true);
       setErrorMessage(null);
       setStatusMessage(null);
@@ -272,9 +452,8 @@ export const StikSoundMinimalApp: React.FC<StikSoundMinimalAppProps> = ({
       try {
         const next = await controller.importSticker(project, bytes, name, effectiveMaxAudioMs);
         setProject(next);
-        const nextAudio = next.manifest.audios[0];
-        const peaks = next.waveformPeaks;
-        if (nextAudio?.source.type === "video-track" && peaks && peaks.maxs.every((v) => v === 0)) {
+        const nextSticker = next.manifest.stickers[0];
+        if (nextSticker && isVideoFormat(nextSticker.format) && nextSticker.audio_mode === "none") {
           setStatusMessage(copy.videoSilentToast);
         }
       } catch (err) {
@@ -283,7 +462,16 @@ export const StikSoundMinimalApp: React.FC<StikSoundMinimalAppProps> = ({
         setIsBusy(false);
       }
     },
-    [controller, project, effectiveMaxAudioMs, handleError, copy]
+    [
+      shell.socialVideo,
+      handleVideoJobImported,
+      clearActiveVideoJob,
+      controller,
+      project,
+      effectiveMaxAudioMs,
+      handleError,
+      copy
+    ]
   );
 
   const importAudioBytes = useCallback(
@@ -379,13 +567,21 @@ export const StikSoundMinimalApp: React.FC<StikSoundMinimalAppProps> = ({
         return;
       }
       const text = e.clipboardData?.getData("text/plain")?.trim();
-      if (allowMyInstantsUrl && text && /^https?:\/\//i.test(text)) {
-        e.preventDefault();
-        setUrlInput(text);
-        await importMyInstantsUrl(text);
+      if (text && /^https?:\/\//i.test(text)) {
+        if (shell.socialVideo && detectSocialPlatformHint(text)) {
+          e.preventDefault();
+          setSocialInitialUrl(text);
+          setSocialModalOpen(true);
+          return;
+        }
+        if (allowMyInstantsUrl) {
+          e.preventDefault();
+          setUrlInput(text);
+          await importMyInstantsUrl(text);
+        }
       }
     },
-    [importStickerBytes, importMyInstantsUrl, allowMyInstantsUrl]
+    [importStickerBytes, importMyInstantsUrl, allowMyInstantsUrl, shell.socialVideo]
   );
 
   useEffect(() => {
@@ -428,6 +624,7 @@ export const StikSoundMinimalApp: React.FC<StikSoundMinimalAppProps> = ({
 
   const handleResetAll = () => {
     stopPlayback();
+    clearActiveVideoJob();
     setProject((prev) => resetProject(prev));
     setReadyArtifact(null);
     setDownloadMenuOpen(false);
@@ -437,21 +634,43 @@ export const StikSoundMinimalApp: React.FC<StikSoundMinimalAppProps> = ({
     setStatusMessage(null);
   };
 
+  const hasActiveMedia = Boolean(activeVideoJob || sticker);
+  const videoJobTrimValid =
+    !activeVideoJob ||
+    (videoEndMs - videoStartMs >= LIMITS.MIN_TRIM_DURATION_MS &&
+      videoEndMs - videoStartMs <= maxDurationMs);
+  const videoJobHasEffectiveAudio = Boolean(
+    activeVideoJob &&
+      ((videoAudioMode === "original" && activeVideoJob.analysis.has_audio) ||
+        (videoAudioMode === "replaced" && Boolean(audio)))
+  );
+
   const minRequiredTrimMs =
     sticker && sticker.format === "gif" && sticker.animated && (sticker.duration_ms ?? 0) > 0 && audio
       ? Math.max(LIMITS.MIN_TRIM_DURATION_MS, Math.min(audio.duration_ms, sticker.duration_ms!, effectiveMaxAudioMs))
       : LIMITS.MIN_TRIM_DURATION_MS;
-  const trimValid =
-    !profileDef.requiresAudio ||
-    (assoc !== undefined &&
-      assoc.end_ms - assoc.start_ms >= minRequiredTrimMs &&
-      assoc.end_ms - assoc.start_ms <= effectiveMaxAudioMs);
-  const canExport = Boolean(sticker) && (!profileDef.requiresAudio || Boolean(audio)) && trimValid && !isBusy;
+  const silentVideoAllowsExport = Boolean(sticker && isVideoFormat(sticker.format) && sticker.audio_mode === "none");
+  const trimValid = activeVideoJob
+    ? videoJobTrimValid
+    : !profileDef.requiresAudio ||
+      silentVideoAllowsExport ||
+      (assoc !== undefined &&
+        assoc.end_ms - assoc.start_ms >= minRequiredTrimMs &&
+        assoc.end_ms - assoc.start_ms <= effectiveMaxAudioMs);
+  const canExport = activeVideoJob
+    ? videoJobTrimValid && (videoAudioMode !== "replaced" || Boolean(audio)) && !isBusy
+    : Boolean(sticker) &&
+      (!profileDef.requiresAudio || Boolean(audio) || silentVideoAllowsExport) &&
+      trimValid &&
+      !isBusy;
 
   let exportDisabledReason = copy.exportTooltip;
-  if (!sticker) exportDisabledReason = copy.exportDisabledMissingSticker;
-  else if (profileDef.requiresAudio && !audio) exportDisabledReason = copy.exportDisabledMissingAudio;
-  else if (!trimValid) {
+  if (!hasActiveMedia) exportDisabledReason = copy.exportDisabledMissingSticker;
+  else if (activeVideoJob && videoAudioMode === "replaced" && !audio) {
+    exportDisabledReason = copy.exportDisabledMissingAudio;
+  } else if (!activeVideoJob && profileDef.requiresAudio && !audio && !silentVideoAllowsExport) {
+    exportDisabledReason = copy.exportDisabledMissingAudio;
+  } else if (!trimValid) {
     exportDisabledReason = copy.exportDisabledTrim.replace("10.0", (effectiveMaxAudioMs / 1000).toFixed(1));
   }
 
@@ -477,6 +696,112 @@ export const StikSoundMinimalApp: React.FC<StikSoundMinimalAppProps> = ({
     setStatusMessage(copy.copiedReadyToast);
   };
 
+  const buildVideoJobAudioArgs = () => {
+    const replacementBytes =
+      videoAudioMode === "replaced" && audio ? project.assets.get(audio.file) : undefined;
+    return {
+      audio_mode: videoAudioMode,
+      volume: 1.0,
+      audio_start_ms: videoAudioMode === "replaced" && assoc ? assoc.start_ms : undefined,
+      audio_end_ms: videoAudioMode === "replaced" && assoc ? assoc.end_ms : undefined,
+      audio_offset_ms: videoAudioMode === "replaced" ? videoAudioOffsetMs : undefined,
+      replacement_audio_bytes: replacementBytes
+    };
+  };
+
+  const exportActiveVideoJob = async (formatProfile: ExportProfileId): Promise<ExportArtifact> => {
+    if (!activeVideoJob || !shell.socialVideo) {
+      throw new Error("package-invalid: No active video job");
+    }
+    const baseName = (activeVideoJob.metadata.title || "stiksound-video")
+      .replace(/[^a-zA-Z0-9_-]+/g, "_")
+      .replace(/^_+|_+$/g, "")
+      .slice(0, 40) || "stiksound-video";
+    const audioArgs = buildVideoJobAudioArgs();
+
+    if (formatProfile === "animated-webp") {
+      const committed = await shell.socialVideo.commitSticker({
+        job_id: activeVideoJob.job_id,
+        start_ms: videoStartMs,
+        end_ms: videoEndMs,
+        crop_x: videoCropX,
+        crop_y: videoCropY,
+        crop_zoom: videoCropZoom,
+        ...audioArgs,
+        cleanup_after: false
+      });
+      return {
+        profile: "animated-webp",
+        fileName: `${baseName}.webp`,
+        mimeType: "image/webp",
+        bytes: committed.webp_bytes
+      };
+    }
+
+    if (formatProfile === "sound-bundle") {
+      const committed = await shell.socialVideo.commitSticker({
+        job_id: activeVideoJob.job_id,
+        start_ms: videoStartMs,
+        end_ms: videoEndMs,
+        crop_x: videoCropX,
+        crop_y: videoCropY,
+        crop_zoom: videoCropZoom,
+        ...audioArgs,
+        cleanup_after: false
+      });
+      if (!committed.audio_wav_bytes) {
+        throw new Error("audio-missing: Add or restore audio to export a Sound Bundle");
+      }
+      const tempProj = await controller.importCommittedAnimatedSticker(
+        createProject(),
+        committed.webp_bytes,
+        {
+          sourceName: `${baseName}.webp`,
+          durationMs: committed.duration_ms,
+          audioMode: committed.audio_mode,
+          hasOriginalAudio: activeVideoJob.analysis.has_audio,
+          audioBytes: committed.audio_wav_bytes,
+          audioName: `${baseName}.wav`,
+          audioSource:
+            committed.audio_mode === "original"
+              ? { type: "video-track" }
+              : audio?.source ?? { type: "local" },
+          audioOffsetMs: videoAudioOffsetMs,
+          maxAudioMsOverride: maxDurationMs,
+          socialSource: {
+            platform: activeVideoJob.metadata.platform,
+            canonical_url: activeVideoJob.metadata.resolved_url ?? undefined,
+            video_id: activeVideoJob.metadata.video_id ?? undefined,
+            author: activeVideoJob.metadata.author ?? undefined,
+            title: activeVideoJob.metadata.title ?? undefined
+          }
+        }
+      );
+      return controller.exportProject(tempProj, "sound-bundle", maxDurationMs);
+    }
+
+    const videoProfile: "video-mp4" | "video-webm-alpha" =
+      formatProfile === "video-webm-alpha" ? "video-webm-alpha" : "video-mp4";
+    const bytes = await shell.socialVideo.exportVideo({
+      job_id: activeVideoJob.job_id,
+      profile: videoProfile,
+      start_ms: videoStartMs,
+      end_ms: videoEndMs,
+      crop_x: videoCropX,
+      crop_y: videoCropY,
+      crop_zoom: videoCropZoom,
+      matte_color_hex: currentMatte,
+      ...audioArgs,
+      cleanup_after: false
+    });
+    return {
+      profile: videoProfile,
+      fileName: videoProfile === "video-webm-alpha" ? `${baseName}.webm` : `${baseName}.mp4`,
+      mimeType: videoProfile === "video-webm-alpha" ? "video/webm" : "video/mp4",
+      bytes
+    };
+  };
+
   // Arrow (➔): encodes the current video and copies it. Pasting it in a chat sends a video, not a sticker.
   const handlePreviewAndCopyArrow = async () => {
     if (!canExport) return;
@@ -490,7 +815,10 @@ export const StikSoundMinimalApp: React.FC<StikSoundMinimalAppProps> = ({
       const compatibleProfile: ExportProfileId =
         activeProfile === "video-webm-alpha" && allowTransparent ? "video-webm-alpha" : "video-mp4";
       const artifact =
-        readyArtifact ?? (await controller.exportProject(project, compatibleProfile, maxDurationMs));
+        readyArtifact ??
+        (activeVideoJob
+          ? await exportActiveVideoJob(compatibleProfile)
+          : await controller.exportProject(project, compatibleProfile, maxDurationMs));
       setReadyArtifact(artifact);
       await copyArtifactNow(artifact);
     } catch (err) {
@@ -502,9 +830,12 @@ export const StikSoundMinimalApp: React.FC<StikSoundMinimalAppProps> = ({
 
   // Download format selection (⬇): exports the chosen format & saves to disk
   const handleDownloadWithFormat = async (formatProfile: ExportProfileId) => {
-    if (!sticker || isBusy) return;
-    const def = EXPORT_PROFILES[formatProfile];
-    if (def.requiresAudio && (!audio || !trimValid)) return;
+    if (!hasActiveMedia || isBusy) return;
+    if (!activeVideoJob) {
+      const def = EXPORT_PROFILES[formatProfile];
+      const allowSilent = silentVideoAllowsExport && (formatProfile === "video-mp4" || formatProfile === "video-webm-alpha");
+      if (def.requiresAudio && !allowSilent && (!audio || !trimValid)) return;
+    }
 
     stopPlayback();
     setDownloadMenuOpen(false);
@@ -513,14 +844,18 @@ export const StikSoundMinimalApp: React.FC<StikSoundMinimalAppProps> = ({
     setErrorMessage(null);
     setStatusMessage(null);
     try {
-      const artifact = await controller.exportProject(project, formatProfile, maxDurationMs);
+      const artifact = activeVideoJob
+        ? await exportActiveVideoJob(formatProfile)
+        : await controller.exportProject(project, formatProfile, maxDurationMs);
       await shell.saveArtifact(artifact);
       setStatusMessage(
-        artifact.profile === "sound-bundle"
-          ? copy.exportSuccessBundle
-          : artifact.profile === "standard-webp"
-            ? copy.exportSuccessWebp
-            : copy.exportSuccessVideo
+        artifact.profile === "animated-webp"
+          ? copy.exportSuccessAnimatedWebp
+          : artifact.profile === "sound-bundle"
+            ? copy.exportSuccessBundle
+            : artifact.profile === "standard-webp"
+              ? copy.exportSuccessWebp
+              : copy.exportSuccessVideo
       );
     } catch (err) {
       handleError(err);
@@ -658,6 +993,26 @@ export const StikSoundMinimalApp: React.FC<StikSoundMinimalAppProps> = ({
               ✕
             </button>
 
+            {shell.socialVideo && (
+              <button
+                type="button"
+                data-testid="open-social-video-btn"
+                className="stik-sidepanel-btn stik-social-url-trigger"
+                title={copy.socialModalTitle}
+                aria-label={copy.socialModalTitle}
+                disabled={isBusy}
+                onClick={() => {
+                  setMenuOpen(false);
+                  setDownloadMenuOpen(false);
+                  setSocialInitialUrl("");
+                  setSocialModalOpen(true);
+                }}
+              >
+                <span>▶</span>
+                <span>{copy.socialVideoBtn}</span>
+              </button>
+            )}
+
             {shell.openInTab && (
               <button
                 type="button"
@@ -730,9 +1085,9 @@ export const StikSoundMinimalApp: React.FC<StikSoundMinimalAppProps> = ({
             <button
               type="button"
               data-testid="download-btn"
-              className={`stik-corner-btn stik-download-btn ${sticker && !isBusy ? "ready" : "disabled"}`}
-              disabled={!sticker || isBusy}
-              title={sticker ? copy.downloadTooltip : exportDisabledReason}
+              className={`stik-corner-btn stik-download-btn ${hasActiveMedia && !isBusy ? "ready" : "disabled"}`}
+              disabled={!hasActiveMedia || isBusy}
+              title={hasActiveMedia ? copy.downloadTooltip : exportDisabledReason}
               aria-label={copy.downloadTooltip}
               onClick={() => {
                 setMenuOpen(false);
@@ -756,14 +1111,28 @@ export const StikSoundMinimalApp: React.FC<StikSoundMinimalAppProps> = ({
           </div>
         </header>
 
-        {downloadMenuOpen && sticker && (
+        {downloadMenuOpen && hasActiveMedia && (
           <div className="stik-popover" data-testid="download-format-picker">
             <div className="stik-popover-label">{copy.downloadChooseFormat}</div>
             <div className="stik-popover-actions">
+              {(activeVideoJob || (sticker?.animated && Boolean(engine.encodeAnimatedWebp))) && (
+                <button
+                  type="button"
+                  data-testid="download-fmt-animated-webp"
+                  disabled={activeVideoJob ? !videoJobTrimValid : false}
+                  onClick={() => handleDownloadWithFormat("animated-webp")}
+                >
+                  {copy.downloadFmtAnimatedWebp}
+                </button>
+              )}
               <button
                 type="button"
                 data-testid="download-fmt-video-mp4"
-                disabled={!audio || !trimValid}
+                disabled={
+                  activeVideoJob
+                    ? !videoJobTrimValid || (videoAudioMode === "replaced" && !audio)
+                    : (!audio && !silentVideoAllowsExport) || !trimValid
+                }
                 onClick={() => handleDownloadWithFormat("video-mp4")}
               >
                 {copy.downloadFmtMp4}
@@ -772,7 +1141,11 @@ export const StikSoundMinimalApp: React.FC<StikSoundMinimalAppProps> = ({
                 <button
                   type="button"
                   data-testid="download-fmt-video-webm-alpha"
-                  disabled={!audio || !trimValid}
+                  disabled={
+                    activeVideoJob
+                      ? !videoJobTrimValid || (videoAudioMode === "replaced" && !audio)
+                      : (!audio && !silentVideoAllowsExport) || !trimValid
+                  }
                   onClick={() => handleDownloadWithFormat("video-webm-alpha")}
                 >
                   {copy.downloadFmtWebm}
@@ -781,18 +1154,29 @@ export const StikSoundMinimalApp: React.FC<StikSoundMinimalAppProps> = ({
               <button
                 type="button"
                 data-testid="download-fmt-sound-bundle"
-                disabled={!audio || !trimValid}
+                disabled={
+                  activeVideoJob
+                    ? !videoJobHasEffectiveAudio || !videoJobTrimValid
+                    : !audio || !trimValid
+                }
+                title={
+                  (activeVideoJob && !videoJobHasEffectiveAudio) || (!activeVideoJob && !audio)
+                    ? copy.bundleDisabledNoAudio
+                    : undefined
+                }
                 onClick={() => handleDownloadWithFormat("sound-bundle")}
               >
                 {copy.downloadFmtBundle}
               </button>
-              <button
-                type="button"
-                data-testid="download-fmt-standard-webp"
-                onClick={() => handleDownloadWithFormat("standard-webp")}
-              >
-                {copy.downloadFmtWebp}
-              </button>
+              {!activeVideoJob && (
+                <button
+                  type="button"
+                  data-testid="download-fmt-standard-webp"
+                  onClick={() => handleDownloadWithFormat("standard-webp")}
+                >
+                  {copy.downloadFmtWebp}
+                </button>
+              )}
             </div>
             <p className="stik-popover-note" data-testid="download-whatsapp-note">
               {copy.downloadWhatsappNote}
@@ -877,7 +1261,7 @@ export const StikSoundMinimalApp: React.FC<StikSoundMinimalAppProps> = ({
         style={{ display: "none" }}
         onChange={async (e) => {
           const f = e.target.files?.[0];
-          if (f) await importStickerBytes(new Uint8Array(await f.arrayBuffer()), f.name);
+          if (f) await importStickerBytes(new Uint8Array(await f.arrayBuffer()), f.name, f);
           e.target.value = "";
         }}
       />
@@ -941,6 +1325,88 @@ export const StikSoundMinimalApp: React.FC<StikSoundMinimalAppProps> = ({
             </button>
           </div>
         </main>
+      ) : activeVideoJob ? (
+        <main className="stik-video-editor-main" data-testid="social-video-editor">
+          <SquareCropStage
+            previewUrl={activeVideoJob.preview_url}
+            videoRef={socialVideoRef}
+            displayWidth={activeVideoJob.analysis.display_width}
+            displayHeight={activeVideoJob.analysis.display_height}
+            cropX={videoCropX}
+            cropY={videoCropY}
+            cropZoom={videoCropZoom}
+            hasAudio={videoJobHasEffectiveAudio}
+            isMuted={videoAudioMode !== "original" || !activeVideoJob.analysis.has_audio}
+            labels={{
+              zoomLabel: copy.cropZoomLabel,
+              centerBtn: copy.cropCenterBtn,
+              resetBtn: copy.cropResetBtn
+            }}
+            onChangeCrop={({ cropX: nx, cropY: ny, cropZoom: nz }) => {
+              setReadyArtifact(null);
+              setVideoCropX(nx);
+              setVideoCropY(ny);
+              setVideoCropZoom(nz);
+            }}
+            onTogglePlay={toggleVideoJobPlay}
+          />
+          <VideoTrimTimeline
+            durationMs={activeVideoJob.analysis.duration_ms}
+            startMs={videoStartMs}
+            endMs={videoEndMs}
+            maxWindowMs={maxDurationMs}
+            effectiveFps={activeVideoJob.analysis.effective_fps}
+            isPlaying={videoIsPlaying}
+            isBusy={isBusy}
+            waveformMaxs={activeVideoJob.waveform_maxs}
+            labels={{
+              play: copy.playPreview,
+              stop: copy.stopPreview,
+              startLabel: copy.videoStartLabel,
+              endLabel: copy.videoEndLabel,
+              stepBack: copy.videoStepBack,
+              stepForward: copy.videoStepForward,
+              maxDurationAria: copy.maxDurationAria
+            }}
+            onChangeRange={(s, e) => {
+              setReadyArtifact(null);
+              setVideoStartMs(s);
+              setVideoEndMs(e);
+            }}
+            onChangeMaxWindowMs={(nextMax) => {
+              setReadyArtifact(null);
+              setMaxDurationMs(nextMax);
+              if (videoEndMs - videoStartMs > nextMax) {
+                setVideoEndMs(Math.min(activeVideoJob.analysis.duration_ms, videoStartMs + nextMax));
+              }
+            }}
+            onTogglePlay={toggleVideoJobPlay}
+            onStepFrame={handleVideoStepFrame}
+          />
+          <AudioModeSelector
+            mode={videoAudioMode}
+            hasOriginalAudio={activeVideoJob.analysis.has_audio}
+            audioOffsetMs={videoAudioOffsetMs}
+            maxOffsetMs={Math.max(0, videoEndMs - videoStartMs - LIMITS.MIN_TRIM_DURATION_MS)}
+            disabled={isBusy}
+            labels={{
+              original: copy.audioModeOriginal,
+              replace: copy.audioModeReplace,
+              none: copy.audioModeNone,
+              noOriginalAudioBadge: copy.socialNoAudioBadge,
+              offsetLabel: copy.audioOffsetLabel
+            }}
+            onChangeMode={(nextMode) => {
+              stopPlayback();
+              setReadyArtifact(null);
+              setVideoAudioMode(nextMode);
+            }}
+            onChangeOffsetMs={(offset) => {
+              setReadyArtifact(null);
+              setVideoAudioOffsetMs(offset);
+            }}
+          />
+        </main>
       ) : (
         <main
           data-testid="sticker-zone"
@@ -955,7 +1421,7 @@ export const StikSoundMinimalApp: React.FC<StikSoundMinimalAppProps> = ({
             if (f.type.startsWith("audio/") || /\.(mp3|wav|ogg|m4a|aac)$/i.test(f.name)) {
               await importAudioBytes(new Uint8Array(await f.arrayBuffer()), f.name);
             } else {
-              await importStickerBytes(new Uint8Array(await f.arrayBuffer()), f.name);
+              await importStickerBytes(new Uint8Array(await f.arrayBuffer()), f.name, f);
             }
           }}
           onClick={() => {
@@ -1075,31 +1541,58 @@ export const StikSoundMinimalApp: React.FC<StikSoundMinimalAppProps> = ({
         </div>
       )}
 
-      <TimelineTrimBar
-        hasAudio={Boolean(audio)}
-        durationMs={audio?.duration_ms ?? 0}
-        startMs={assoc?.start_ms ?? 0}
-        endMs={assoc?.end_ms ?? 0}
-        maxWindowMs={effectiveMaxAudioMs}
-        peaks={project.waveformPeaks}
-        isPlaying={isPlaying}
-        isBusy={isBusy}
-        showUrlInput={allowMyInstantsUrl}
-        urlInput={urlInput}
-        onUrlInputChange={setUrlInput}
-        onSubmitUrl={importMyInstantsUrl}
-        onSelectAudioFile={async (f) => importAudioBytes(new Uint8Array(await f.arrayBuffer()), f.name)}
-        onChangeRange={handleRangeChange}
-        onChangeMaxWindowMs={handleMaxDurationChange}
-        onTogglePlay={togglePlay}
-        labels={{
-          placeholder: copy.audioInputPlaceholder,
-          pickBtn: copy.audioPickBtn,
-          play: copy.playPreview,
-          stop: copy.stopPreview,
-          maxDurationAria: copy.maxDurationAria
-        }}
-      />
+      {(!activeVideoJob || videoAudioMode === "replaced") && (
+        <TimelineTrimBar
+          hasAudio={Boolean(audio)}
+          durationMs={audio?.duration_ms ?? 0}
+          startMs={assoc?.start_ms ?? 0}
+          endMs={assoc?.end_ms ?? 0}
+          maxWindowMs={effectiveMaxAudioMs}
+          peaks={project.waveformPeaks}
+          isPlaying={isPlaying}
+          isBusy={isBusy}
+          showUrlInput={allowMyInstantsUrl}
+          urlInput={urlInput}
+          onUrlInputChange={setUrlInput}
+          onSubmitUrl={importMyInstantsUrl}
+          onSelectAudioFile={async (f) => importAudioBytes(new Uint8Array(await f.arrayBuffer()), f.name)}
+          onChangeRange={handleRangeChange}
+          onChangeMaxWindowMs={handleMaxDurationChange}
+          onTogglePlay={togglePlay}
+          labels={{
+            placeholder: copy.audioInputPlaceholder,
+            pickBtn: copy.audioPickBtn,
+            play: copy.playPreview,
+            stop: copy.stopPreview,
+            maxDurationAria: copy.maxDurationAria
+          }}
+        />
+      )}
+
+      {shell.socialVideo && (
+        <SocialVideoImportModal
+          open={socialModalOpen}
+          initialUrl={socialInitialUrl}
+          locale={locale}
+          bridge={shell.socialVideo}
+          labels={{
+            title: copy.socialModalTitle,
+            urlPlaceholder: copy.socialUrlPlaceholder,
+            importBtn: copy.socialImportBtn,
+            cancelBtn: copy.socialCancelBtn,
+            closeBtn: copy.close,
+            localFallbackBtn: copy.socialLocalFallbackBtn,
+            localFallbackHint: copy.socialLocalFallbackHint,
+            extractorMissing: copy.socialExtractorMissing,
+            installExtractorBtn: copy.socialInstallExtractorBtn,
+            installingExtractor: copy.socialInstallingExtractor,
+            analyzingVideo: copy.socialAnalyzingVideo,
+            platformDetected: copy.socialPlatformDetected
+          }}
+          onImported={handleVideoJobImported}
+          onClose={() => setSocialModalOpen(false)}
+        />
+      )}
 
       <footer className="stik-copyright-footer" data-testid="copyright-footer">
         <span className="stik-footer-version" data-testid="footer-version">

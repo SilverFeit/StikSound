@@ -236,11 +236,15 @@ export class FakeCliEngine implements CliMediaEngine {
   public async extractAudioTrack(
     _videoBytes: Uint8Array,
     durationMs: number
-  ): Promise<{ wavBytes: Uint8Array; silent: boolean }> {
+  ): Promise<{ hasAudio: true; wavBytes: Uint8Array; silent: false } | { hasAudio: false; silent: true }> {
+    if (!this.videoHasSound) {
+      return { hasAudio: false, silent: true };
+    }
     const ms = Math.max(LIMITS.MIN_AUDIO_DURATION_MS, Math.round(durationMs));
     return {
-      wavBytes: makeToneWav(ms, { silenceMs: this.videoHasSound ? 0 : ms }),
-      silent: !this.videoHasSound
+      hasAudio: true,
+      wavBytes: makeToneWav(ms, { silenceMs: 0 }),
+      silent: false
     };
   }
 
