@@ -58,6 +58,10 @@ export function resolveBinaries(env: NodeJS.ProcessEnv = process.env): FfmpegBin
     const ext = path.win32.extname(ffmpeg);
     return { ffmpeg, ffprobe: path.win32.join(path.win32.dirname(ffmpeg), `ffprobe${ext}`) };
   }
+  if (ffmpeg.startsWith("/")) {
+    const ext = path.posix.extname(ffmpeg);
+    return { ffmpeg, ffprobe: path.posix.join(path.posix.dirname(ffmpeg), `ffprobe${ext}`) };
+  }
   if (path.isAbsolute(ffmpeg)) {
     const ext = path.extname(ffmpeg);
     return { ffmpeg, ffprobe: path.join(path.dirname(ffmpeg), `ffprobe${ext}`) };

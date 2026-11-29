@@ -163,7 +163,7 @@ export function validateProjectManifest(raw: unknown): ProjectManifest {
       (typeof s.duration_ms !== "number" ||
         !Number.isInteger(s.duration_ms) ||
         s.duration_ms < 0 ||
-        s.duration_ms > LIMITS.MAX_AUDIO_DURATION_MS)
+        s.duration_ms > LIMITS.MAX_SOURCE_VIDEO_DURATION_MS)
     ) {
       throw new StikSoundError("package-invalid", "Invalid sticker.duration_ms.");
     }
@@ -228,18 +228,27 @@ export function validateProjectManifest(raw: unknown): ProjectManifest {
       (typeof s.edit.video_start_ms !== "number" ||
         !Number.isFinite(s.edit.video_start_ms) ||
         s.edit.video_start_ms < 0 ||
-        s.edit.video_start_ms > LIMITS.MAX_VIDEO_DURATION_MS)
+        s.edit.video_start_ms > LIMITS.MAX_SOURCE_VIDEO_DURATION_MS)
     ) {
       throw new StikSoundError("package-invalid", "Invalid sticker.edit.video_start_ms.");
     }
-    if (
-      s.edit.video_end_ms !== undefined &&
-      (typeof s.edit.video_end_ms !== "number" ||
+    if (s.edit.video_end_ms !== undefined) {
+      const vStart = typeof s.edit.video_start_ms === "number" ? s.edit.video_start_ms : 0;
+      if (
+        typeof s.edit.video_end_ms !== "number" ||
         !Number.isFinite(s.edit.video_end_ms) ||
-        s.edit.video_end_ms <= (typeof s.edit.video_start_ms === "number" ? s.edit.video_start_ms : 0) ||
-        s.edit.video_end_ms > LIMITS.MAX_VIDEO_DURATION_MS)
-    ) {
-      throw new StikSoundError("package-invalid", "Invalid sticker.edit.video_end_ms.");
+        s.edit.video_end_ms <= vStart ||
+        s.edit.video_end_ms > LIMITS.MAX_SOURCE_VIDEO_DURATION_MS
+      ) {
+        throw new StikSoundError("package-invalid", "Invalid sticker.edit.video_end_ms.");
+      }
+      const clipSpan = s.edit.video_end_ms - vStart;
+      if (clipSpan < LIMITS.MIN_TRIM_DURATION_MS || clipSpan > LIMITS.MAX_STICKER_CLIP_MS) {
+        throw new StikSoundError(
+          "package-invalid",
+          `Invalid sticker.edit video clip span (${clipSpan}ms exceeds ${LIMITS.MAX_STICKER_CLIP_MS}ms).`
+        );
+      }
     }
     stickerIds.add(s.id);
   }

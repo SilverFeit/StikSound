@@ -433,4 +433,168 @@ describe("StikSound 2.0 Social Video Editor UI", () => {
     });
     expect(socialBridge.installExtractor).toHaveBeenCalledTimes(1);
   });
+
+  it("routes Desktop camera video recordings into the 2.0 video editor while keeping camera photos in classic flow", async () => {
+    const job = makeJob({ job_id: "job_cam_0003" });
+    const importLocalVideo = vi.fn(async (_file: File) => job);
+    const socialBridge: SocialVideoBridge = {
+      getExtractorStatus: vi.fn(async () => ({ available: true, source: "managed", ffmpeg_available: true })),
+      installExtractor: vi.fn(async () => ({ available: true, source: "managed", ffmpeg_available: true })),
+      importSocialUrl: vi.fn(async () => job),
+      importLocalVideo,
+      cancelJob: vi.fn(async () => undefined),
+      cleanupAllJobs: vi.fn(async () => undefined),
+      commitSticker: vi.fn(async () => ({
+        webp_bytes: new Uint8Array([0x52, 0x49, 0x46, 0x46, 12, 0, 0, 0, 0x57, 0x45, 0x42, 0x50]),
+        duration_ms: 2000,
+        audio_mode: "none" as const,
+        size_bytes: 12000,
+        frame_count: 20
+      })),
+      exportVideo: vi.fn(async () => new Uint8Array())
+    };
+
+    const webmBytes = new Uint8Array([
+      0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x86, 0x81, 0x01, 0x42, 0x82, 0x84, 0x77, 0x65, 0x62, 0x6d
+    ]);
+    const pngBytes = new Uint8Array([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 10, 0, 0, 0, 10,
+      8, 6
+    ]);
+
+    const fakeStream = { getTracks: () => [{ stop: vi.fn() }] } as unknown as MediaStream;
+    const cameraBridge = {
+      openStream: vi.fn(async () => fakeStream),
+      startRecording: vi.fn(() => ({
+        stop: vi.fn(async () => ({ bytes: webmBytes, name: "camera-20261129.webm" })),
+        cancel: vi.fn()
+      })),
+      capturePhoto: vi.fn(async () => ({ bytes: pngBytes, name: "photo-20261129.png" }))
+    };
+
+    const engine = createMockEngine();
+    const probeSpy = vi.spyOn(engine, "probeImage");
+
+    render(
+      <StikSoundMinimalApp
+        engine={engine}
+        shell={{
+          socialVideo: socialBridge,
+          camera: cameraBridge,
+          saveArtifact: async () => undefined
+        }}
+        initialLocale="en"
+        checkForUpdate={false}
+      />
+    );
+
+    // 1. Capture a video clip from camera -> must open 2.0 video editor via importLocalVideo
+    fireEvent.click(screen.getByTestId("open-camera-btn"));
+    await waitFor(() => {
+      expect(screen.getByTestId("camera-capture-modal")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("camera-record-btn"));
+    fireEvent.click(screen.getByTestId("camera-stop-btn"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("social-video-editor")).toBeTruthy();
+    });
+    expect(importLocalVideo).toHaveBeenCalledTimes(1);
+    const passedFile = importLocalVideo.mock.calls[0]![0] as File;
+    expect(passedFile.name).toBe("camera-20261129.webm");
+    expect(passedFile.type).toBe("video/webm");
+
+    // Reset back to empty stage
+    fireEvent.click(screen.getByTestId("reset-all-btn"));
+
+    // 2. Capture a photo from camera -> must stay in classic image flow (NOT social video editor)
+    fireEvent.click(screen.getByTestId("open-camera-btn"));
+    await waitFor(() => {
+      expect(screen.getByTestId("camera-capture-modal")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("camera-photo-btn"));
+
+    await waitFor(() => {
+      expect(probeSpy).toHaveBeenCalled();
+    });
+    expect(importLocalVideo).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("social-video-editor")).toBeNull();
+  });
+
+  it("imports native OS dropped video paths via importLocalVideoPath without serializing bytes", async () => {
+    const job = makeJob({ job_id: "job_native_drop_0004" });
+    let dropHandler: ((path: string) => void) | null = null;
+    const importLocalVideo = vi.fn(async () => job);
+    const importLocalVideoPath = vi.fn(async () => job);
+
+    const socialBridge: SocialVideoBridge = {
+      getExtractorStatus: vi.fn(async () => ({ available: true, source: "managed", ffmpeg_available: true })),
+      installExtractor: vi.fn(async () => ({ available: true, source: "managed", ffmpeg_available: true })),
+      importSocialUrl: vi.fn(async () => job),
+      importLocalVideo,
+      importLocalVideoPath,
+      onNativeVideoDrop: vi.fn((cb) => {
+        dropHandler = cb;
+        return () => {
+          dropHandler = null;
+        };
+      }),
+      cancelJob: vi.fn(async () => undefined),
+      cleanupAllJobs: vi.fn(async () => undefined),
+      commitSticker: vi.fn(async () => ({
+        webp_bytes: new Uint8Array(),
+        duration_ms: 1000,
+        audio_mode: "none" as const,
+        size_bytes: 100,
+        frame_count: 10
+      })),
+      exportVideo: vi.fn(async () => new Uint8Array())
+    };
+
+    render(
+      <StikSoundMinimalApp
+        engine={createMockEngine()}
+        shell={{ socialVideo: socialBridge, saveArtifact: async () => undefined }}
+        initialLocale="en"
+        checkForUpdate={false}
+      />
+    );
+
+    expect(dropHandler).not.toBeNull();
+    dropHandler!("C:\\Users\\demo\\Videos\\clip.mp4");
+
+    await waitFor(() => {
+      expect(screen.getByTestId("social-video-editor")).toBeTruthy();
+    });
+    expect(importLocalVideoPath).toHaveBeenCalledWith("C:\\Users\\demo\\Videos\\clip.mp4");
+    expect(importLocalVideo).not.toHaveBeenCalled();
+  });
+
+  it("hides Desktop social video button on Web/Extension and shows desktop-only message on pasted Reel URL", async () => {
+    render(
+      <StikSoundMinimalApp
+        engine={createMockEngine()}
+        shell={{ saveArtifact: async () => undefined }}
+        initialLocale="en"
+        checkForUpdate={false}
+      />
+    );
+
+    expect(screen.queryByTestId("open-social-video-btn")).toBeNull();
+
+    const pasteEvent = new Event("paste", { bubbles: true, cancelable: true }) as ClipboardEvent;
+    Object.defineProperty(pasteEvent, "clipboardData", {
+      value: {
+        files: [],
+        items: [],
+        getData: (type: string) =>
+          type === "text/plain" ? "https://www.instagram.com/reel/DesktopOnly1/" : ""
+      }
+    });
+    window.dispatchEvent(pasteEvent);
+
+    await waitFor(() => {
+      expect(screen.getByText(/desktop/i)).toBeTruthy();
+    });
+  });
 });

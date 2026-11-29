@@ -288,8 +288,13 @@ pub fn classify_ytdlp_stderr(stderr: &str) -> SocialImportError {
     }
     if lower.contains("there is no video in this post")
         || lower.contains("unsupported url")
-        || lower.contains("photo")
         || lower.contains("no video formats found")
+        || lower.contains("is a photo")
+        || lower.contains("photo post")
+        || lower.contains("image post")
+        || lower.contains("only photos")
+        || lower.contains("cannot download photo")
+        || lower.contains("photo slideshow")
     {
         return SocialImportError::UnsupportedResource(
             "URL does not contain a downloadable public video".to_string(),
@@ -311,7 +316,8 @@ pub fn classify_ytdlp_stderr(stderr: &str) -> SocialImportError {
 
 /// Builds strict, compliant yt-dlp argv array:
 /// - Zero cookies / zero browser credential extraction (`--no-cookies-from-browser`)
-/// - Disables TLS fingerprint impersonation (`--impersonate ""`)
+/// - Blocks external config and self-updates (`--no-config --no-update`)
+/// - Never requests TLS fingerprint impersonation (omits `--impersonate` and blocks external config)
 /// - Caps transfer at 100M, single item (`--no-playlist --playlist-items 1`)
 /// - Prefers playable H.264 MP4 `<= 1080p` (excluding unplayable `bytevc2`)
 pub fn build_ytdlp_download_args(
@@ -321,6 +327,7 @@ pub fn build_ytdlp_download_args(
 ) -> Vec<String> {
     let mut args = vec![
         "--no-config".to_string(),
+        "--no-update".to_string(),
         "--no-cache-dir".to_string(),
         "--no-cookies-from-browser".to_string(),
         "--no-playlist".to_string(),
@@ -649,9 +656,39 @@ mod tests {
             SocialImportError::UnsupportedResource(_)
         ));
         assert!(matches!(
+            classify_ytdlp_stderr("ERROR: [TikTok] 123: This URL is a photo post"),
+            SocialImportError::UnsupportedResource(_)
+        ));
+        // Unrelated network/HTTP error containing "photo" (e.g. creator handle) must NOT be misclassified
+        assert!(matches!(
+            classify_ytdlp_stderr("ERROR: Unable to download webpage for @alex_photo: HTTP Error 503"),
+            SocialImportError::RemoteUnavailable(_)
+        ));
+        assert!(matches!(
             classify_ytdlp_stderr("ERROR: File is larger than max-filesize"),
             SocialImportError::FileTooLarge(_)
         ));
+    }
+
+    #[test]
+    fn builds_compliant_ytdlp_args_with_no_update_and_no_impersonate() {
+        let base = std::env::temp_dir().join(format!("stiksound_ytdlp_args_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let mgr = TemporaryWorkspaceManager::new(base.join("ephemeral")).unwrap();
+        let ws = mgr.create_job().unwrap();
+
+        let args = build_ytdlp_download_args("https://www.instagram.com/reel/Abc123/", &ws, None);
+        assert!(args.contains(&"--no-config".to_string()));
+        assert!(args.contains(&"--no-update".to_string()));
+        assert!(args.contains(&"--no-cookies-from-browser".to_string()));
+        assert!(args.contains(&"--no-playlist".to_string()));
+        assert!(args.contains(&"--max-filesize".to_string()));
+        assert!(args.contains(&"100M".to_string()));
+        assert!(!args.iter().any(|a| a.contains("impersonate")));
+        assert_eq!(args.last().map(String::as_str), Some("https://www.instagram.com/reel/Abc123/"));
+
+        mgr.cleanup_job(&ws.job_id).unwrap();
+        let _ = fs::remove_dir_all(&base);
     }
 
     #[tokio::test]

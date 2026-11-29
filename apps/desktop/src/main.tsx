@@ -1,6 +1,7 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { Channel, invoke } from "@tauri-apps/api/core";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import {
   detectLocale,
   type AnimatedWebpRenderRequest,
@@ -9,7 +10,13 @@ import {
   type ImageProbeInfo,
   type MediaEngine
 } from "@stiksound/core";
-import { startMicrophoneRecording, WebMediaEngine } from "@stiksound/media-web";
+import {
+  captureCameraPhotoPng,
+  openCameraStream,
+  startCameraVideoRecording,
+  startMicrophoneRecording,
+  WebMediaEngine
+} from "@stiksound/media-web";
 import { MyInstantsProvider, type FetchLike } from "@stiksound/providers";
 import {
   StikSoundMinimalApp,
@@ -29,14 +36,18 @@ function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
+function fileNameHeader(fileName: string): Record<string, string> {
+  return { "x-file-name": encodeURIComponent(fileName || "media.bin") };
+}
+
 const desktopFetch: FetchLike = async (input, init) => {
   const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
   if (!isTauriRuntime()) {
     return globalThis.fetch(input, init);
   }
   try {
-    const bytes = await invoke<number[]>("cmd_fetch_myinstants", { url });
-    return new Response(new Uint8Array(bytes), { status: 200 });
+    const buffer = await invoke<ArrayBuffer>("cmd_fetch_myinstants", { url });
+    return new Response(new Uint8Array(buffer), { status: 200 });
   } catch (err) {
     const msg = String(err ?? "");
     if (msg.includes("file-too-large")) {
@@ -64,19 +75,23 @@ function isVideoMagicBytes(bytes: Uint8Array): boolean {
   return tag === "moov" || tag === "mdat" || tag === "wide" || tag === "free";
 }
 
+function isVideoFilePath(filePath: string): boolean {
+  return /\.(mp4|mov|m4v|webm)$/i.test(filePath);
+}
+
 /**
- * Self-contained Desktop engine: uses Rust sniffing & libwebp animation encoding in Tauri,
- * and WebCodecs/MediaRecorder inside the OS WebView for classic image/audio stickers.
+ * Self-contained Desktop engine: uses Rust sniffing & libwebp animation encoding over raw binary
+ * Tauri IPC, and WebCodecs/MediaRecorder inside the OS WebView for classic image/audio stickers.
  */
 class DesktopMediaEngine extends WebMediaEngine implements MediaEngine {
   public override async probeImage(bytes: Uint8Array): Promise<ImageProbeInfo> {
     if (!isTauriRuntime() || isVideoMagicBytes(bytes)) return super.probeImage(bytes);
-    return invoke<ImageProbeInfo>("cmd_probe_image", { bytes: Array.from(bytes) });
+    return invoke<ImageProbeInfo>("cmd_probe_image", bytes);
   }
 
   public override async probeAudio(bytes: Uint8Array): Promise<AudioProbeInfo> {
     if (!isTauriRuntime()) return super.probeAudio(bytes);
-    return invoke<AudioProbeInfo>("cmd_probe_audio", { bytes: Array.from(bytes) });
+    return invoke<AudioProbeInfo>("cmd_probe_audio", bytes);
   }
 
   public async encodeAnimatedWebp(request: AnimatedWebpRenderRequest): Promise<Uint8Array> {
@@ -87,9 +102,7 @@ class DesktopMediaEngine extends WebMediaEngine implements MediaEngine {
       return request.stickerBytes;
     }
     if (request.stickerFormat === "gif") {
-      const encoded = await invoke<number[]>("cmd_encode_animated_webp_gif", {
-        bytes: Array.from(request.stickerBytes)
-      });
+      const encoded = await invoke<ArrayBuffer>("cmd_encode_animated_webp_gif", request.stickerBytes);
       return new Uint8Array(encoded);
     }
     throw new Error("encode-failed: Use the social video editor to encode video clips as Animated WebP");
@@ -105,6 +118,14 @@ interface RawCommittedDto {
   audio_wav_bytes?: number[] | null;
   duration_ms: number;
   audio_mode: "original" | "replaced" | "none";
+}
+
+async function stageReplacementAudioIfPresent(jobId: string, bytes?: Uint8Array): Promise<boolean> {
+  if (!bytes || bytes.byteLength === 0) return false;
+  await invoke("cmd_stage_job_replacement_audio", bytes, {
+    headers: { "x-job-id": encodeURIComponent(jobId) }
+  });
+  return true;
 }
 
 const desktopSocialVideo: SocialVideoBridge | undefined = isTauriRuntime()
@@ -131,12 +152,58 @@ const desktopSocialVideo: SocialVideoBridge | undefined = isTauriRuntime()
         });
       },
 
-      async importLocalVideo(file: File): Promise<ImportedVideoJob> {
-        const buf = new Uint8Array(await file.arrayBuffer());
-        return invoke<ImportedVideoJob>("cmd_import_local_video_bytes", {
-          fileName: file.name,
-          bytes: Array.from(buf)
+      async importLocalVideoPath(
+        path: string,
+        onProgress?: (event: VideoImportProgress) => void
+      ): Promise<ImportedVideoJob> {
+        const channel = new Channel<VideoImportProgress>();
+        channel.onmessage = (ev) => {
+          onProgress?.(ev);
+        };
+        return invoke<ImportedVideoJob>("cmd_import_local_video_path", {
+          path,
+          onProgress: channel
         });
+      },
+
+      async importLocalVideo(file: File): Promise<ImportedVideoJob> {
+        const nativePath = (file as File & { path?: unknown }).path;
+        if (typeof nativePath === "string" && nativePath.length > 0) {
+          const channel = new Channel<VideoImportProgress>();
+          return invoke<ImportedVideoJob>("cmd_import_local_video_path", {
+            path: nativePath,
+            onProgress: channel
+          });
+        }
+        const buf = new Uint8Array(await file.arrayBuffer());
+        return invoke<ImportedVideoJob>("cmd_import_local_video_bytes", buf, {
+          headers: fileNameHeader(file.name)
+        });
+      },
+
+      onNativeVideoDrop(handler: (path: string) => void): () => void {
+        let active = true;
+        let unlisten: (() => void) | null = null;
+        void getCurrentWebview()
+          .onDragDropEvent((event) => {
+            if (!active || event.payload.type !== "drop") return;
+            const match = event.payload.paths.find((p) => isVideoFilePath(p));
+            if (match) {
+              handler(match);
+            }
+          })
+          .then((fn) => {
+            if (active) {
+              unlisten = fn;
+            } else {
+              fn();
+            }
+          })
+          .catch(() => undefined);
+        return () => {
+          active = false;
+          unlisten?.();
+        };
       },
 
       async cancelJob(jobId: string): Promise<void> {
@@ -148,6 +215,10 @@ const desktopSocialVideo: SocialVideoBridge | undefined = isTauriRuntime()
       },
 
       async commitSticker(params: CommitVideoStickerParams): Promise<CommittedVideoStickerResult> {
+        const useStagedAudio = await stageReplacementAudioIfPresent(
+          params.job_id,
+          params.replacement_audio_bytes
+        );
         const dto = await invoke<RawCommittedDto>("cmd_commit_video_sticker", {
           req: {
             job_id: params.job_id,
@@ -161,9 +232,8 @@ const desktopSocialVideo: SocialVideoBridge | undefined = isTauriRuntime()
             audio_start_ms: params.audio_start_ms ?? null,
             audio_end_ms: params.audio_end_ms ?? null,
             audio_offset_ms: params.audio_offset_ms ?? null,
-            replacement_audio_bytes: params.replacement_audio_bytes
-              ? Array.from(params.replacement_audio_bytes)
-              : null,
+            replacement_audio_bytes: null,
+            use_staged_replacement_audio: useStagedAudio,
             cleanup_after: params.cleanup_after
           }
         });
@@ -178,7 +248,11 @@ const desktopSocialVideo: SocialVideoBridge | undefined = isTauriRuntime()
       },
 
       async exportVideo(params: ExportVideoJobParams): Promise<Uint8Array> {
-        const bytes = await invoke<number[]>("cmd_export_video_job", {
+        const useStagedAudio = await stageReplacementAudioIfPresent(
+          params.job_id,
+          params.replacement_audio_bytes
+        );
+        const buffer = await invoke<ArrayBuffer>("cmd_export_video_job", {
           req: {
             job_id: params.job_id,
             profile: params.profile,
@@ -193,13 +267,12 @@ const desktopSocialVideo: SocialVideoBridge | undefined = isTauriRuntime()
             audio_start_ms: params.audio_start_ms ?? null,
             audio_end_ms: params.audio_end_ms ?? null,
             audio_offset_ms: params.audio_offset_ms ?? null,
-            replacement_audio_bytes: params.replacement_audio_bytes
-              ? Array.from(params.replacement_audio_bytes)
-              : null,
+            replacement_audio_bytes: null,
+            use_staged_replacement_audio: useStagedAudio,
             cleanup_after: params.cleanup_after
           }
         });
-        return new Uint8Array(bytes);
+        return new Uint8Array(buffer);
       }
     }
   : undefined;
@@ -207,15 +280,20 @@ const desktopSocialVideo: SocialVideoBridge | undefined = isTauriRuntime()
 const shell: ShellBridge = {
   socialVideo: desktopSocialVideo,
 
+  camera: {
+    openStream: openCameraStream,
+    startRecording: startCameraVideoRecording,
+    capturePhoto: captureCameraPhotoPng
+  },
+
   async startAudioRecording() {
     return startMicrophoneRecording();
   },
 
   async saveArtifact(artifact: ExportArtifact) {
     if (isTauriRuntime()) {
-      await invoke("cmd_save_export_to_downloads", {
-        fileName: artifact.fileName,
-        bytes: Array.from(artifact.bytes)
+      await invoke("cmd_save_export_to_downloads", artifact.bytes, {
+        headers: fileNameHeader(artifact.fileName)
       });
       return;
     }
@@ -230,9 +308,8 @@ const shell: ShellBridge = {
 
   async copyArtifactToClipboard(artifact: ExportArtifact) {
     if (isTauriRuntime()) {
-      await invoke("cmd_copy_artifact_to_clipboard", {
-        fileName: artifact.fileName,
-        bytes: Array.from(artifact.bytes)
+      await invoke("cmd_copy_artifact_to_clipboard", artifact.bytes, {
+        headers: fileNameHeader(artifact.fileName)
       });
       return;
     }

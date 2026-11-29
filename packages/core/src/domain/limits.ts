@@ -1,7 +1,10 @@
 export const LIMITS = {
   MAX_IMAGE_BYTES: 20 * 1024 * 1024, // 20 MB (NFR-014)
   MAX_VIDEO_BYTES: 100 * 1024 * 1024, // 100 MB video source cap (NFR-204)
-  MAX_VIDEO_DURATION_MS: 180_000, // 180 s input clip (Reels/TikTok); export uses 5 s or 10 s preset (NFR-205)
+  MAX_SOURCE_VIDEO_DURATION_MS: 180_000, // 180 s input clip (Reels/TikTok/local source, NFR-205)
+  MAX_STICKER_CLIP_MS: 10_000, // 10 s maximum exported sticker clip window (5 s or 10 s preset)
+  /** @deprecated Use MAX_SOURCE_VIDEO_DURATION_MS (180s) or MAX_STICKER_CLIP_MS (10s). */
+  MAX_VIDEO_DURATION_MS: 180_000,
   MAX_VIDEO_DIMENSION: 4096, // 4K UHD frame bound (NFR-206)
   MAX_AUDIO_BYTES: 25 * 1024 * 1024, // 25 MB (NFR-014)
   MAX_AUDIO_DURATION_MS: 180_000, // 3 minutes (NFR-014)

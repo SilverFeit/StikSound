@@ -30,19 +30,20 @@ Puedes usar **StikSound directamente desde el navegador** sin instalar nada (fun
 >
 > **¿Quieres pegar enlaces directos de MyInstants?** Por seguridad de los navegadores (CORS), MyInstants bloquea la descarga directa desde páginas web. Para usar enlaces de MyInstants **toca instalar** la [app de escritorio (Windows/macOS) o la extensión de Chrome](https://github.com/SilverFeit/StikSound/releases/latest) — o bien descargar primero el MP3 desde MyInstants y elegirlo manualmente en la web.
 
-| Característica | 🌐 Versión Web (GitHub Pages) | 💻 App Escritorio / 🧩 Extensión Chrome | ⌨️ CLI / 🤖 MCP Local |
-| --- | :---: | :---: | :---: |
-| **Instalación requerida** | ❌ Ninguna ([abrir ahora](https://silverfeit.github.io/StikSound/)) | ✅ [Descargar release](https://github.com/SilverFeit/StikSound/releases/latest) | ✅ `StikSound-*-cli.zip` + Node 22 y FFmpeg |
-| **Procesamiento 100% local** | ✅ | ✅ | ✅ |
-| **Stickers PNG / JPG / WebP / GIF** | ✅ | ✅ | ✅ |
-| **Videos cortos (`MP4`, `MOV`, `WebM`) como sticker** | ✅ | — | ✅ |
-| **Stickers generados desde texto (`--text`)** | — | — | ✅ |
-| **Switch de duración `5s \| 10s`** | ✅ | ✅ | ✅ |
-| **Audios locales descargados** | ✅ | ✅ | ✅ |
-| **Pegar enlaces directos de MyInstants** | ❌ *(descarga el MP3 primero)* | ✅ | ✅ |
-| **Buscar sonidos en MyInstants (`search`)** | — | — | ✅ |
-| **WebM con transparencia** | ❌ *(solo MP4 en móvil/web)* | ✅ | ✅ |
-| **Integración con asistentes de IA (MCP)** | — | — | ✅ *(Claude, Gemini, Codex, Cursor, VS Code)* |
+| Característica | 🌐 Versión Web (GitHub Pages) | 🧩 Extensión Chrome | 💻 App Escritorio (2.0) | ⌨️ CLI / 🤖 MCP Local |
+| --- | :---: | :---: | :---: | :---: |
+| **Instalación requerida** | ❌ Ninguna ([abrir ahora](https://silverfeit.github.io/StikSound/)) | ✅ [Descargar zip](https://github.com/SilverFeit/StikSound/releases/latest) | ✅ [Instalador Win/macOS](https://github.com/SilverFeit/StikSound/releases/latest) | ✅ `StikSound-*-cli.zip` + Node 22 y FFmpeg |
+| **Procesamiento 100% local** | ✅ | ✅ | ✅ | ✅ |
+| **Stickers PNG / JPG / WebP / GIF** | ✅ | ✅ | ✅ | ✅ |
+| **Videos locales (`MP4`, `MOV`, `WebM`) y cámara** | ✅ *(motor web)* | ✅ *(cámara/mic)* | ✅ *(editor 2.0 + FFmpeg)* | ✅ |
+| **Enlaces públicos de Instagram / TikTok** | ❌ *(solo escritorio)* | ❌ *(solo escritorio)* | ✅ *(opcional con `yt-dlp` fijado)* | — |
+| **WebP animado WhatsApp (`<= 500 KiB`)** | — | — | ✅ | — |
+| **Stickers generados desde texto (`--text`)** | — | — | — | ✅ |
+| **Switch de duración `5s \| 10s`** | ✅ | ✅ | ✅ | ✅ |
+| **Audios locales y grabación con micrófono** | ✅ | ✅ | ✅ | ✅ *(archivos)* |
+| **Pegar enlaces directos de MyInstants** | ❌ *(descarga el MP3 primero)* | ✅ | ✅ | ✅ |
+| **WebM con transparencia** | ❌ *(solo MP4 en móvil/web)* | ✅ | ✅ | ✅ |
+| **Integración con asistentes de IA (MCP)** | — | — | — | ✅ *(Claude, Gemini, Codex, Cursor, VS Code)* |
 
 <details>
 <summary><strong>🇺🇸 English — Overview, Web vs. Desktop & Quick Guide (Click to expand)</strong></summary>
@@ -176,7 +177,7 @@ Si el sistema operativo o el navegador no permite copiar videos al portapapeles,
 StikSound incluye una **CLI multiplataforma** (`macOS`, `Windows` y `Linux`) con un **servidor MCP (Model Context Protocol) local integrado** (`stiksound mcp`) para crear stickers desde la terminal o directamente conversando con tu asistente de IA favorito, manteniendo el procesamiento 100% local en tu máquina.
 
 > [!NOTE]
-> La app de escritorio, la extensión de Chrome y la web **no incluyen ni necesitan FFmpeg**. El CLI se distribuye como un paquete aparte (`StikSound-*-cli.zip`) y requiere **Node.js 22+** y **FFmpeg** (`brew install ffmpeg` en macOS, `sudo apt install ffmpeg` en Linux o `winget install Gyan.FFmpeg` en Windows). Documentación detallada en [apps/cli/README.md](apps/cli/README.md).
+> La **versión Web** y la **extensión de Chrome** no incluyen ni necesitan FFmpeg ni `yt-dlp`. En **StikSound 2.0**, la **app de escritorio** usa **FFmpeg** (en Windows el instalador incluye binarios LGPL compartidos fijados por SHA-256 y ofrece descarga gestionada; en macOS usa el FFmpeg del sistema o `STIKSOUND_FFMPEG`) para el editor de video 2.0 y WebP animado, además de un **`yt-dlp` opcional y fijado** (con verificación SHA-256, sin cookies) exclusivamente para enlaces públicos de Instagram y TikTok. El CLI se distribuye aparte (`StikSound-*-cli.zip`) y requiere **Node.js 22+** y **FFmpeg**. Documentación detallada en [apps/cli/README.md](apps/cli/README.md).
 
 ### Uso rápido desde terminal
 
@@ -540,7 +541,9 @@ npx tauri build
 2. Descarga el instalador o ejecutable para tu plataforma:
    - Windows: archivo `windows-x64`.
    - macOS: archivo `macos-universal`.
-3. Abre StikSound. No necesitas instalar FFmpeg ni un editor de video aparte para el flujo principal.
+3. Abre StikSound:
+   - El flujo clásico (PNG/JPG/WebP/GIF + audio local o MyInstants) funciona de inmediato.
+   - El editor de video 2.0 (clips locales `MP4`/`MOV`/`WebM`, cámara y enlaces públicos de Instagram/TikTok) es exclusivo de la app de escritorio y usa **FFmpeg** (incluido o descargable de forma fijada con SHA-256 en Windows; vía Homebrew/sistema o `STIKSOUND_FFMPEG` en macOS) más un **`yt-dlp` opcional** (instalación bajo demanda verificada con SHA-256, sin cookies).
 
 En macOS, si aparece el aviso de desarrollador no verificado, haz clic derecho sobre la app y elige **Abrir**.
 
@@ -566,7 +569,7 @@ En macOS, si aparece el aviso de desarrollador no verificado, haz clic derecho s
 
 - No existe un servidor de StikSound que reciba tus imágenes o audios.
 - El procesamiento de medios se hace localmente en la app o en la pestaña de la extensión.
-- La única descarga de red integrada es MyInstants, y solo cuando pegas explícitamente un enlace.
+- La red en Web/Extensión se limita a MyInstants (solo Extensión/Escritorio). En la app de escritorio 2.0, si decides pegar un enlace público de **Instagram o TikTok** o pulsar **Instalar** herramientas, se usan únicamente listas estrictas HTTPS (`instagram.com`, `tiktok.com` con validación DNS anti-SSRF y `github.com` / `*.githubusercontent.com` con verificación SHA-256 para `yt-dlp` y FFmpeg LGPL fijados), siempre sin cookies ni cuentas.
 - MyInstants está restringido por política de URLs:
   - solo HTTPS;
   - solo `myinstants.com` y `www.myinstants.com`;

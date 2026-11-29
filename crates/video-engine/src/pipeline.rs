@@ -7,8 +7,9 @@ use tokio::process::Command;
 
 use crate::probe::VideoAnalysis;
 use crate::{
-    parse_ffmpeg_encoders, preferred_h264_encoder_candidates, select_h264_encoders,
-    validate_matte_hex, VideoContainerProfile, VideoEngineError, MAX_VIDEO_DURATION_MS,
+    append_mp4_audio_args, parse_ffmpeg_encoders, preferred_h264_encoder_candidates,
+    preferred_mp4_audio_encoder_candidates, select_h264_encoders, select_mp4_audio_encoders,
+    validate_matte_hex, VideoContainerProfile, VideoEngineError, MAX_STICKER_CLIP_MS,
     MIN_VIDEO_DURATION_MS, STICKER_PX,
 };
 
@@ -99,9 +100,9 @@ pub async fn extract_rgba_frames_512(
         return Err(VideoEngineError::TrimOutOfRange("end_ms must exceed start_ms".to_string()));
     }
     let duration_ms = spec.end_ms - spec.start_ms;
-    if !(MIN_VIDEO_DURATION_MS..=MAX_VIDEO_DURATION_MS).contains(&duration_ms) {
+    if !(MIN_VIDEO_DURATION_MS..=MAX_STICKER_CLIP_MS).contains(&duration_ms) {
         return Err(VideoEngineError::TrimOutOfRange(format!(
-            "Selected duration {duration_ms}ms outside {MIN_VIDEO_DURATION_MS}..{MAX_VIDEO_DURATION_MS}ms"
+            "Selected duration {duration_ms}ms outside {MIN_VIDEO_DURATION_MS}..{MAX_STICKER_CLIP_MS}ms"
         )));
     }
     let fps = target_fps.clamp(8, 15);
@@ -199,9 +200,9 @@ pub async fn render_social_video_export(
         return Err(VideoEngineError::TrimOutOfRange("end_ms must exceed start_ms".to_string()));
     }
     let duration_ms = spec.end_ms - spec.start_ms;
-    if !(MIN_VIDEO_DURATION_MS..=MAX_VIDEO_DURATION_MS).contains(&duration_ms) {
+    if !(MIN_VIDEO_DURATION_MS..=MAX_STICKER_CLIP_MS).contains(&duration_ms) {
         return Err(VideoEngineError::TrimOutOfRange(format!(
-            "Video duration {duration_ms}ms outside {MIN_VIDEO_DURATION_MS}..{MAX_VIDEO_DURATION_MS}ms"
+            "Video duration {duration_ms}ms outside {MIN_VIDEO_DURATION_MS}..{MAX_STICKER_CLIP_MS}ms"
         )));
     }
 
@@ -242,59 +243,57 @@ pub async fn render_social_video_export(
     match profile {
         VideoContainerProfile::VideoMp4 => {
             let _ = validate_matte_hex(&spec.matte_color_hex)?;
-            let candidates = detect_h264_encoders_async(ffmpeg_bin).await;
+            let (video_candidates, audio_candidates) = detect_mp4_encoders_async(ffmpeg_bin).await?;
+            let audio_list: Vec<Option<&'static str>> = if audio_wav.is_some() {
+                audio_candidates.into_iter().map(Some).collect()
+            } else {
+                vec![None]
+            };
             let mut last_err = None;
-            for encoder in candidates {
-                let mut mp4_args = args.clone();
-                mp4_args.extend([
-                    "-c:v".to_string(),
-                    encoder.to_string(),
-                    "-b:v".to_string(),
-                    "1500k".to_string(),
-                    "-pix_fmt".to_string(),
-                    "yuv420p".to_string(),
-                    "-movflags".to_string(),
-                    "+faststart".to_string(),
-                ]);
-                if audio_wav.is_some() {
+            for encoder in &video_candidates {
+                for audio_enc in &audio_list {
+                    let mut mp4_args = args.clone();
                     mp4_args.extend([
-                        "-c:a".to_string(),
-                        "aac".to_string(),
-                        "-b:a".to_string(),
-                        "128k".to_string(),
-                        "-ar".to_string(),
-                        "48000".to_string(),
-                        "-ac".to_string(),
-                        "1".to_string(),
+                        "-c:v".to_string(),
+                        (*encoder).to_string(),
+                        "-b:v".to_string(),
+                        "1500k".to_string(),
+                        "-pix_fmt".to_string(),
+                        "yuv420p".to_string(),
+                        "-movflags".to_string(),
+                        "+faststart".to_string(),
                     ]);
-                }
-                mp4_args.extend([
-                    "-t".to_string(),
-                    dur_sec.clone(),
-                    output_path.to_string_lossy().into_owned(),
-                ]);
+                    if let Some(aenc) = audio_enc {
+                        append_mp4_audio_args(&mut mp4_args, aenc);
+                    }
+                    mp4_args.extend([
+                        "-t".to_string(),
+                        dur_sec.clone(),
+                        output_path.to_string_lossy().into_owned(),
+                    ]);
 
-                match run_ffmpeg_capture(ffmpeg_bin, &mp4_args, 120).await {
-                    Ok(_) => return Ok(()),
-                    Err(err) => {
-                        let _ = std::fs::remove_file(output_path);
-                        let is_fatal_spawn_or_timeout = match &err {
-                            VideoEngineError::FfmpegUnavailable(_) => true,
-                            VideoEngineError::EncodeFailed(msg) => {
-                                msg.starts_with("Failed to start ffmpeg")
-                                    || msg == "ffmpeg timed out"
+                    match run_ffmpeg_capture(ffmpeg_bin, &mp4_args, 120).await {
+                        Ok(_) => return Ok(()),
+                        Err(err) => {
+                            let _ = std::fs::remove_file(output_path);
+                            let is_fatal_spawn_or_timeout = match &err {
+                                VideoEngineError::FfmpegUnavailable(_) => true,
+                                VideoEngineError::EncodeFailed(msg) => {
+                                    msg.starts_with("Failed to start ffmpeg")
+                                        || msg == "ffmpeg timed out"
+                                }
+                                _ => false,
+                            };
+                            if is_fatal_spawn_or_timeout {
+                                return Err(err);
                             }
-                            _ => false,
-                        };
-                        if is_fatal_spawn_or_timeout {
-                            return Err(err);
+                            last_err = Some(err);
                         }
-                        last_err = Some(err);
                     }
                 }
             }
             return Err(last_err.unwrap_or_else(|| {
-                VideoEngineError::EncodeFailed("No MP4 video encoder available".to_string())
+                VideoEngineError::EncodeFailed("No H.264 MP4 video encoder available".to_string())
             }));
         }
         VideoContainerProfile::VideoWebmAlpha => {
@@ -334,16 +333,31 @@ pub async fn render_social_video_export(
     }
 }
 
-async fn detect_h264_encoders_async(ffmpeg_bin: &Path) -> Vec<&'static str> {
+async fn detect_mp4_encoders_async(
+    ffmpeg_bin: &Path,
+) -> Result<(Vec<&'static str>, Vec<&'static str>), VideoEngineError> {
     let args = vec!["-hide_banner".to_string(), "-encoders".to_string()];
     if let Ok(stdout) = run_ffmpeg_capture(ffmpeg_bin, &args, 15).await {
         let encoders = parse_ffmpeg_encoders(&String::from_utf8_lossy(&stdout));
-        let selected = select_h264_encoders(&encoders);
-        if !selected.is_empty() {
-            return selected;
+        let video = select_h264_encoders(&encoders);
+        if video.is_empty() {
+            return Err(VideoEngineError::EncodeFailed(
+                "No H.264 video encoder (h264_mf, h264_videotoolbox, libopenh264, or libx264) available in FFmpeg"
+                    .to_string(),
+            ));
         }
+        let audio = select_mp4_audio_encoders(&encoders);
+        let audio = if audio.is_empty() {
+            preferred_mp4_audio_encoder_candidates().to_vec()
+        } else {
+            audio
+        };
+        return Ok((video, audio));
     }
-    preferred_h264_encoder_candidates().to_vec()
+    Ok((
+        preferred_h264_encoder_candidates().to_vec(),
+        preferred_mp4_audio_encoder_candidates().to_vec(),
+    ))
 }
 
 fn find_binary_in_path_or_standard(binary_name: &str) -> Option<PathBuf> {

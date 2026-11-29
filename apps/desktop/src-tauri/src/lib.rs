@@ -28,7 +28,10 @@ use stiksound_video_engine::{
     render_social_video_export, try_resolve_ffmpeg_binaries, SocialVideoEditSpec, VideoAnalysis,
     VideoContainerProfile,
 };
-use tauri::{ipc::Channel, Manager, State};
+use tauri::{
+    ipc::{Channel, InvokeBody, Request, Response},
+    Manager, State,
+};
 use url::Url;
 
 use crate::protocol::{
@@ -37,6 +40,80 @@ use crate::protocol::{
 
 const MAX_MYINSTANTS_BYTES: usize = 25 * 1024 * 1024;
 const MAX_MYINSTANTS_REDIRECTS: usize = 2;
+const MAX_REPLACEMENT_AUDIO_BYTES: usize = 25 * 1024 * 1024;
+const STAGED_REPLACEMENT_AUDIO_FILE: &str = "replacement_audio.bin";
+
+/// Decodes a percent-encoded ASCII/UTF-8 IPC header value (e.g. from JS `encodeURIComponent`).
+fn decode_percent_header(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hi = (bytes[i + 1] as char).to_digit(16);
+            let lo = (bytes[i + 2] as char).to_digit(16);
+            if let (Some(h), Some(l)) = (hi, lo) {
+                out.push(((h << 4) | l) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8(out).unwrap_or_else(|_| raw.to_string())
+}
+
+fn extract_raw_ipc_bytes<'a>(request: &'a Request<'_>) -> Result<&'a [u8], String> {
+    match request.body() {
+        InvokeBody::Raw(bytes) => Ok(bytes.as_slice()),
+        InvokeBody::Json(_) => Err(
+            "package-invalid: Expected raw binary IPC payload instead of JSON array".to_string(),
+        ),
+    }
+}
+
+fn extract_ipc_header(request: &Request<'_>, name: &str) -> Option<String> {
+    request
+        .headers()
+        .get(name)
+        .and_then(|v| v.to_str().ok())
+        .map(decode_percent_header)
+        .filter(|s| !s.trim().is_empty())
+}
+
+/// Chooses the RGBA frame decode rate matching `image-engine`'s Animated WebP ladder (`EXP-04`):
+/// clips `<= 5.2 s` decode at 15 fps so the 15 fps ladder steps have true 15 fps frames;
+/// longer clips (`> 5.2 s`, up to 10 s) decode at 12 fps to stay under the frame memory cap.
+pub(crate) fn target_animated_webp_decode_fps(duration_ms: u32) -> u32 {
+    if duration_ms <= 5_200 {
+        15
+    } else {
+        12
+    }
+}
+
+pub(crate) fn sanitize_clipboard_filename(file_name: &str) -> Result<String, String> {
+    let raw_name = PathBuf::from(file_name)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| "Invalid file name".to_string())?
+        .to_string();
+    let safe_name: String = raw_name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if safe_name.is_empty() {
+        return Err("Empty sanitized file name".to_string());
+    }
+    Ok(safe_name)
+}
 
 struct AppImportState {
     workspace_mgr: TemporaryWorkspaceManager,
@@ -73,6 +150,8 @@ pub struct CommitVideoStickerRequest {
     pub audio_end_ms: Option<u32>,
     pub audio_offset_ms: Option<u32>,
     pub replacement_audio_bytes: Option<Vec<u8>>,
+    #[serde(default)]
+    pub use_staged_replacement_audio: bool,
     pub cleanup_after: bool,
 }
 
@@ -101,6 +180,8 @@ pub struct ExportVideoJobRequest {
     pub audio_end_ms: Option<u32>,
     pub audio_offset_ms: Option<u32>,
     pub replacement_audio_bytes: Option<Vec<u8>>,
+    #[serde(default)]
+    pub use_staged_replacement_audio: bool,
     pub cleanup_after: bool,
 }
 
@@ -128,7 +209,7 @@ fn validate_myinstants_url(raw: &str) -> Result<Url, String> {
 }
 
 #[tauri::command]
-async fn cmd_fetch_myinstants(url: String) -> Result<Vec<u8>, String> {
+async fn cmd_fetch_myinstants(url: String) -> Result<Response, String> {
     // Use DNS-pinned reqwest client so the IP validated at lookup time is the exact IP connected to
     // (prevents DNS rebinding TOCTOU).
     let client = build_dns_pinned_client(
@@ -186,20 +267,22 @@ async fn cmd_fetch_myinstants(url: String) -> Result<Vec<u8>, String> {
         if bytes.len() > MAX_MYINSTANTS_BYTES {
             return Err("file-too-large: remote body exceeds 25 MB".to_string());
         }
-        return Ok(bytes.to_vec());
+        return Ok(Response::new(bytes.to_vec()));
     }
 
     Err("url-rejected: redirect limit exceeded".to_string())
 }
 
 #[tauri::command]
-fn cmd_probe_image(bytes: Vec<u8>) -> Result<ImageProbeInfo, String> {
-    probe_image(&bytes).map_err(|e| e.to_string())
+fn cmd_probe_image(request: Request<'_>) -> Result<ImageProbeInfo, String> {
+    let bytes = extract_raw_ipc_bytes(&request)?;
+    probe_image(bytes).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn cmd_probe_audio(bytes: Vec<u8>) -> Result<AudioProbeInfo, String> {
-    probe_audio(&bytes).map_err(|e| e.to_string())
+fn cmd_probe_audio(request: Request<'_>) -> Result<AudioProbeInfo, String> {
+    let bytes = extract_raw_ipc_bytes(&request)?;
+    probe_audio(bytes).map_err(|e| e.to_string())
 }
 
 fn resolve_ffmpeg_for_app_with_source(
@@ -483,16 +566,18 @@ async fn cmd_import_social_video(
 #[tauri::command]
 async fn cmd_import_local_video_bytes(
     state: State<'_, AppImportState>,
-    file_name: String,
-    bytes: Vec<u8>,
+    request: Request<'_>,
 ) -> Result<ImportedVideoJobDto, String> {
+    let bytes = extract_raw_ipc_bytes(&request)?;
+    let file_name = extract_ipc_header(&request, "x-file-name")
+        .unwrap_or_else(|| "local-video.mp4".to_string());
     if bytes.is_empty() {
         return Err("unsupported-video: Selected video file is empty".to_string());
     }
     if (bytes.len() as u64) > MAX_SOURCE_VIDEO_BYTES {
         return Err("file-too-large: Video exceeds 100 MiB size limit".to_string());
     }
-    let container = sniff_video_container(&bytes).ok_or_else(|| {
+    let container = sniff_video_container(bytes).ok_or_else(|| {
         "unsupported-video: Unrecognized video container bytes (expected MP4, MOV, or WebM)"
             .to_string()
     })?;
@@ -501,7 +586,7 @@ async fn cmd_import_local_video_bytes(
 
     let workspace = state.workspace_mgr.create_job().map_err(|e| e.to_string())?;
     let source_path = workspace.source_dir.join(format!("source.{container}"));
-    if let Err(e) = tokio::fs::write(&source_path, &bytes).await {
+    if let Err(e) = tokio::fs::write(&source_path, bytes).await {
         let _ = state.workspace_mgr.cleanup_job(&workspace.job_id);
         return Err(format!("encode-failed: Failed to stage local video: {e}"));
     }
@@ -540,6 +625,36 @@ async fn cmd_import_local_video_bytes(
         &ffprobe_bin,
     )
     .await
+}
+
+#[tauri::command]
+async fn cmd_stage_job_replacement_audio(
+    state: State<'_, AppImportState>,
+    request: Request<'_>,
+) -> Result<(), String> {
+    let bytes = extract_raw_ipc_bytes(&request)?;
+    if bytes.is_empty() {
+        return Err("audio-missing: Replacement audio is empty".to_string());
+    }
+    if bytes.len() > MAX_REPLACEMENT_AUDIO_BYTES {
+        return Err("file-too-large: Replacement audio exceeds 25 MiB limit".to_string());
+    }
+    let job_id = extract_ipc_header(&request, "x-job-id")
+        .ok_or_else(|| "package-invalid: Missing x-job-id header".to_string())?;
+    let job = {
+        let jobs = state
+            .jobs
+            .lock()
+            .map_err(|_| "Internal lock poisoned".to_string())?;
+        jobs.get(&job_id)
+            .cloned()
+            .ok_or_else(|| "package-invalid: Video job not found or already cleaned up".to_string())?
+    };
+    let dest = job.workspace.processing_dir.join(STAGED_REPLACEMENT_AUDIO_FILE);
+    tokio::fs::write(&dest, bytes)
+        .await
+        .map_err(|e| format!("encode-failed: Failed to stage replacement audio: {e}"))?;
+    Ok(())
 }
 
 #[tauri::command]
@@ -748,8 +863,9 @@ async fn cmd_commit_video_sticker(
         matte_color_hex: "#FFFFFF".to_string(),
     };
 
+    let decode_fps = target_animated_webp_decode_fps(duration_ms);
     let (raw_frames, frame_delay_ms) =
-        extract_rgba_frames_512(&ffmpeg_bin, &job.source_path, &job.analysis, &spec, 12)
+        extract_rgba_frames_512(&ffmpeg_bin, &job.source_path, &job.analysis, &spec, decode_fps)
             .await
             .map_err(|e| e.to_string())?;
 
@@ -776,6 +892,21 @@ async fn cmd_commit_video_sticker(
     .await
     .map_err(|e| format!("encode-failed: Worker join error: {e}"))??;
 
+    let staged_replacement = if req.use_staged_replacement_audio && req.replacement_audio_bytes.is_none() {
+        let p = job.workspace.processing_dir.join(STAGED_REPLACEMENT_AUDIO_FILE);
+        Some(
+            tokio::fs::read(&p)
+                .await
+                .map_err(|e| format!("audio-missing: Could not read staged replacement audio: {e}"))?,
+        )
+    } else {
+        None
+    };
+    let effective_replacement = req
+        .replacement_audio_bytes
+        .as_deref()
+        .or(staged_replacement.as_deref());
+
     let audio_wav_bytes = prepare_synced_audio_wav(
         &ffmpeg_bin,
         &job,
@@ -786,7 +917,7 @@ async fn cmd_commit_video_sticker(
         req.audio_start_ms,
         req.audio_end_ms,
         req.audio_offset_ms,
-        req.replacement_audio_bytes.as_deref(),
+        effective_replacement,
     )
     .await?;
 
@@ -822,7 +953,7 @@ async fn cmd_commit_video_sticker(
 async fn cmd_export_video_job(
     state: State<'_, AppImportState>,
     req: ExportVideoJobRequest,
-) -> Result<Vec<u8>, String> {
+) -> Result<Response, String> {
     let job = {
         let jobs = state
             .jobs
@@ -840,6 +971,21 @@ async fn cmd_export_video_job(
     let (ffmpeg_bin, _) =
         resolve_ffmpeg_for_app(state.resource_dir.as_deref(), &state.tool_mgr)?;
 
+    let staged_replacement = if req.use_staged_replacement_audio && req.replacement_audio_bytes.is_none() {
+        let p = job.workspace.processing_dir.join(STAGED_REPLACEMENT_AUDIO_FILE);
+        Some(
+            tokio::fs::read(&p)
+                .await
+                .map_err(|e| format!("audio-missing: Could not read staged replacement audio: {e}"))?,
+        )
+    } else {
+        None
+    };
+    let effective_replacement = req
+        .replacement_audio_bytes
+        .as_deref()
+        .or(staged_replacement.as_deref());
+
     let audio_wav_bytes = prepare_synced_audio_wav(
         &ffmpeg_bin,
         &job,
@@ -850,7 +996,7 @@ async fn cmd_export_video_job(
         req.audio_start_ms,
         req.audio_end_ms,
         req.audio_offset_ms,
-        req.replacement_audio_bytes.as_deref(),
+        effective_replacement,
     )
     .await?;
 
@@ -907,12 +1053,13 @@ async fn cmd_export_video_job(
         let _ = state.workspace_mgr.cleanup_job(&req.job_id);
     }
 
-    Ok(out_bytes)
+    Ok(Response::new(out_bytes))
 }
 
 #[tauri::command]
-async fn cmd_encode_animated_webp_gif(bytes: Vec<u8>) -> Result<Vec<u8>, String> {
-    tokio::task::spawn_blocking(move || {
+async fn cmd_encode_animated_webp_gif(request: Request<'_>) -> Result<Response, String> {
+    let bytes = extract_raw_ipc_bytes(&request)?.to_vec();
+    let webp = tokio::task::spawn_blocking(move || {
         let gif_frames = decode_gif_frames_512(&bytes).map_err(|e| e.to_string())?;
         let timed: Vec<RgbaFrame512Timed> = gif_frames
             .into_iter()
@@ -926,15 +1073,18 @@ async fn cmd_encode_animated_webp_gif(bytes: Vec<u8>) -> Result<Vec<u8>, String>
         Ok::<Vec<u8>, String>(webp)
     })
     .await
-    .map_err(|e| format!("encode-failed: Worker join error: {e}"))?
+    .map_err(|e| format!("encode-failed: Worker join error: {e}"))??;
+    Ok(Response::new(webp))
 }
 
 #[tauri::command]
 fn cmd_save_export_to_downloads(
     app: tauri::AppHandle,
-    file_name: String,
-    bytes: Vec<u8>,
+    request: Request<'_>,
 ) -> Result<String, String> {
+    let bytes = extract_raw_ipc_bytes(&request)?;
+    let file_name = extract_ipc_header(&request, "x-file-name")
+        .ok_or_else(|| "Invalid file name".to_string())?;
     let safe_name = PathBuf::from(&file_name)
         .file_name()
         .and_then(|n| n.to_str())
@@ -947,34 +1097,20 @@ fn cmd_save_export_to_downloads(
         .map_err(|e| e.to_string())?
         .join("StikSound");
     let dest = downloads_dir.join(&safe_name);
-    atomic_publish_file(&dest, &bytes).map_err(|e| e.to_string())?;
+    atomic_publish_file(&dest, bytes).map_err(|e| e.to_string())?;
     Ok(dest.to_string_lossy().into_owned())
 }
 
 #[tauri::command]
-fn cmd_copy_artifact_to_clipboard(file_name: String, bytes: Vec<u8>) -> Result<String, String> {
-    let raw_name = PathBuf::from(&file_name)
-        .file_name()
-        .and_then(|n| n.to_str())
-        .ok_or_else(|| "Invalid file name".to_string())?
-        .to_string();
-    let safe_name: String = raw_name
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    if safe_name.is_empty() {
-        return Err("Empty sanitized file name".to_string());
-    }
+fn cmd_copy_artifact_to_clipboard(request: Request<'_>) -> Result<String, String> {
+    let bytes = extract_raw_ipc_bytes(&request)?;
+    let file_name = extract_ipc_header(&request, "x-file-name")
+        .ok_or_else(|| "Invalid file name".to_string())?;
+    let safe_name = sanitize_clipboard_filename(&file_name)?;
 
     let clipboard_dir = std::env::temp_dir().join("StikSoundClipboard");
     let dest = clipboard_dir.join(&safe_name);
-    atomic_publish_file(&dest, &bytes).map_err(|e| e.to_string())?;
+    atomic_publish_file(&dest, bytes).map_err(|e| e.to_string())?;
     let dest_str = dest.to_string_lossy().into_owned();
 
     #[cfg(target_os = "windows")]
@@ -1096,6 +1232,7 @@ pub fn run() {
             cmd_import_social_video,
             cmd_import_local_video_bytes,
             cmd_import_local_video_path,
+            cmd_stage_job_replacement_audio,
             cmd_cancel_video_job,
             cmd_cleanup_all_video_jobs,
             cmd_commit_video_sticker,
@@ -1104,4 +1241,48 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running StikSound desktop application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validates_myinstants_urls_strictly() {
+        assert!(validate_myinstants_url("https://www.myinstants.com/en/instant/vine-boom/").is_ok());
+        assert!(validate_myinstants_url("https://myinstants.com/media/sounds/boom.mp3").is_ok());
+        assert!(validate_myinstants_url("http://www.myinstants.com/media/sounds/boom.mp3").is_err());
+        assert!(validate_myinstants_url("https://user:pass@www.myinstants.com/a").is_err());
+        assert!(validate_myinstants_url("https://www.myinstants.com:8443/a").is_err());
+        assert!(validate_myinstants_url("https://evil.example/a.mp3").is_err());
+    }
+
+    #[test]
+    fn chooses_15fps_decode_for_5s_clips_and_12fps_for_longer_clips() {
+        assert_eq!(target_animated_webp_decode_fps(1_000), 15);
+        assert_eq!(target_animated_webp_decode_fps(5_000), 15);
+        assert_eq!(target_animated_webp_decode_fps(5_200), 15);
+        assert_eq!(target_animated_webp_decode_fps(5_201), 12);
+        assert_eq!(target_animated_webp_decode_fps(10_000), 12);
+    }
+
+    #[test]
+    fn decodes_percent_encoded_unicode_ipc_headers() {
+        assert_eq!(
+            decode_percent_header("mi%20video%20caf%C3%A9.mp4"),
+            "mi video café.mp4"
+        );
+        assert_eq!(decode_percent_header("plain-name_1.webm"), "plain-name_1.webm");
+    }
+
+    #[test]
+    fn sanitizes_clipboard_filenames_and_maps_container_mimes() {
+        assert_eq!(
+            sanitize_clipboard_filename("../../my sticker (1).mp4").unwrap(),
+            "my_sticker__1_.mp4"
+        );
+        assert_eq!(container_to_mime("mp4"), "video/mp4");
+        assert_eq!(container_to_mime("mov"), "video/quicktime");
+        assert_eq!(container_to_mime("webm"), "video/webm");
+    }
 }

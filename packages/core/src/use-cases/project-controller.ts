@@ -117,7 +117,7 @@ export class ProjectController {
     if (!isVideo && bytes.byteLength > LIMITS.MAX_IMAGE_BYTES) {
       throw new StikSoundError("file-too-large", "Image exceeds 20 MB limit.");
     }
-    if (isVideo && probe.duration_ms > LIMITS.MAX_VIDEO_DURATION_MS) {
+    if (isVideo && probe.duration_ms > LIMITS.MAX_SOURCE_VIDEO_DURATION_MS) {
       throw new StikSoundError("file-too-large", "Video exceeds 180 s limit.");
     }
     if (
@@ -399,12 +399,18 @@ export class ProjectController {
   ): ProjectWorkspaceState {
     const sticker = state.manifest.stickers[0];
     if (!sticker || !isVideoFormat(sticker.format)) return state;
-    const clipDuration = Math.min(sticker.duration_ms ?? LIMITS.MAX_VIDEO_DURATION_MS, LIMITS.MAX_VIDEO_DURATION_MS);
+    const clipDuration = Math.min(
+      sticker.duration_ms ?? LIMITS.MAX_SOURCE_VIDEO_DURATION_MS,
+      LIMITS.MAX_SOURCE_VIDEO_DURATION_MS
+    );
     const clampedStart = Math.max(0, Math.min(Math.round(startMs), clipDuration));
+    const maxEnd = Math.min(clipDuration, clampedStart + LIMITS.MAX_STICKER_CLIP_MS);
     const clampedEnd =
       endMs !== undefined
-        ? Math.max(clampedStart + LIMITS.MIN_TRIM_DURATION_MS, Math.min(Math.round(endMs), clipDuration))
-        : sticker.edit.video_end_ms;
+        ? Math.max(clampedStart + LIMITS.MIN_TRIM_DURATION_MS, Math.min(Math.round(endMs), maxEnd))
+        : sticker.edit.video_end_ms !== undefined
+          ? Math.min(sticker.edit.video_end_ms, maxEnd)
+          : undefined;
     return this.updateStickerEdit(state, {
       video_start_ms: clampedStart,
       ...(clampedEnd !== undefined && clampedEnd > clampedStart ? { video_end_ms: clampedEnd } : {})
