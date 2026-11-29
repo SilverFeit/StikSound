@@ -12,6 +12,7 @@ import {
 import { startMicrophoneRecording, WebMediaEngine } from "@stiksound/media-web";
 import { MyInstantsProvider, type FetchLike } from "@stiksound/providers";
 import {
+  createIndexedDbLibraryStore,
   StikSoundMinimalApp,
   type CommitVideoStickerParams,
   type CommittedVideoStickerResult,
@@ -22,6 +23,7 @@ import {
   type SocialVideoBridge,
   type VideoImportProgress
 } from "@stiksound/ui";
+import { createTauriLibraryStore } from "./library-store";
 import "../../../packages/ui/src/styles.css";
 import pkg from "../package.json";
 
@@ -206,6 +208,7 @@ const desktopSocialVideo: SocialVideoBridge | undefined = isTauriRuntime()
 
 const shell: ShellBridge = {
   socialVideo: desktopSocialVideo,
+  library: isTauriRuntime() ? createTauriLibraryStore() : createIndexedDbLibraryStore(),
 
   async startAudioRecording() {
     return startMicrophoneRecording();

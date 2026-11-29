@@ -3,7 +3,7 @@ import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { StikSoundError, type MediaEngine, type SoundProvider } from "@stiksound/core";
-import { StikSoundMinimalApp, TimelineTrimBar } from "../src/index";
+import { createMemoryLibraryStore, StikSoundMinimalApp, TimelineTrimBar } from "../src/index";
 
 afterEach(() => {
   cleanup();
@@ -569,5 +569,302 @@ describe("StikSoundMinimalApp UI", () => {
       expect(screen.getByTestId("error-banner").textContent).toContain("app de escritorio")
     );
     expect(resolveSpy).not.toHaveBeenCalled();
+  });
+
+  it("asks before creating the library and then reuses a saved sticker", async () => {
+    const library = createMemoryLibraryStore();
+    render(
+      <StikSoundMinimalApp
+        engine={createTestEngine(800, 400, true)}
+        shell={{ saveArtifact: vi.fn(), library }}
+        platform={{ videoStickers: true }}
+        initialLocale="es"
+      />
+    );
+
+    fireEvent.click(screen.getByTestId("open-library-btn"));
+    await waitFor(() => expect(screen.getByTestId("library-consent-dialog")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("library-consent-decline"));
+    await waitFor(() => expect(screen.queryByTestId("library-consent-dialog")).toBeNull());
+    expect(screen.queryByTestId("library-view")).toBeNull();
+
+    const gifFile = new File([new Uint8Array([0x47, 0x49, 0x46, 0x38])], "dance.gif", { type: "image/gif" });
+    Object.defineProperty(gifFile, "arrayBuffer", {
+      value: async () => new Uint8Array([0x47, 0x49, 0x46, 0x38]).buffer
+    });
+    fireEvent.drop(screen.getByTestId("sticker-zone"), { dataTransfer: { files: [gifFile] } });
+    await waitFor(() => expect(screen.getByTestId("sticker-loaded-badge")).toBeTruthy());
+    expect(await library.list()).toEqual([]);
+
+    fireEvent.click(screen.getByTestId("open-library-btn"));
+    await waitFor(() => expect(screen.getByTestId("library-consent-accept")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("library-consent-accept"));
+    await waitFor(() => expect(screen.getByTestId("library-view")).toBeTruthy());
+    expect(screen.getByTestId("library-tab-media")).toBeTruthy();
+    expect(screen.getByTestId("library-tab-audio")).toBeTruthy();
+    expect(screen.getByTestId("library-filter-gif")).toBeTruthy();
+    expect(screen.getByTestId("library-filter-video")).toBeTruthy();
+    expect(screen.getByTestId("library-filter-image")).toBeTruthy();
+    expect(screen.getByTestId("library-empty")).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("library-back"));
+    await waitFor(() => expect(screen.getByTestId("sticker-zone")).toBeTruthy());
+    fireEvent.drop(screen.getByTestId("sticker-zone"), { dataTransfer: { files: [gifFile] } });
+    await waitFor(async () => expect(await library.list()).toHaveLength(1));
+    expect((await library.list())[0]?.kind).toBe("gif");
+
+    fireEvent.click(screen.getByTestId("open-library-btn"));
+    await waitFor(() => expect(screen.getByTestId("library-view")).toBeTruthy());
+    expect(screen.queryByTestId("library-consent-dialog")).toBeNull();
+    // Auto-selects the non-empty GIF filter so the saved GIF is immediately visible
+    await waitFor(() => expect(screen.getByTestId("library-view").textContent).toContain("dance.gif"));
+    expect(screen.getByTestId("library-filter-gif").getAttribute("aria-pressed")).toBe("true");
+
+    const putSpy = vi.spyOn(library, "put");
+    const touchSpy = vi.spyOn(library, "touch");
+    const openSaved = screen.getByTestId("library-item").querySelector("button");
+    expect(openSaved).toBeTruthy();
+    fireEvent.click(openSaved!);
+    await waitFor(() => expect(screen.queryByTestId("library-view")).toBeNull());
+    expect(screen.getByTestId("sticker-loaded-badge").textContent).toContain("dance.gif");
+    expect(await library.list()).toHaveLength(1);
+    expect(touchSpy).toHaveBeenCalledTimes(1);
+    expect(putSpy).not.toHaveBeenCalled();
+
+    // Toggling library button opens and closes cleanly, and delete requires confirmation
+    fireEvent.click(screen.getByTestId("open-library-btn"));
+    await waitFor(() => expect(screen.getByTestId("library-view")).toBeTruthy());
+    const savedId = (await library.list())[0]!.id;
+    fireEvent.click(screen.getByTestId(`library-delete-${savedId}`));
+    fireEvent.click(screen.getByTestId("library-delete-cancel"));
+    expect(screen.getByTestId("library-item")).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId(`library-delete-${savedId}`));
+    fireEvent.click(screen.getByTestId("library-delete-confirm"));
+    await waitFor(() => expect(screen.getByTestId("library-empty")).toBeTruthy());
+
+    fireEvent.click(screen.getByTestId("open-library-btn"));
+    await waitFor(() => expect(screen.queryByTestId("library-view")).toBeNull());
+  });
+
+  it("dismisses library consent dialog on Escape without enabling library and uses desktop openVideoJob fast path", async () => {
+    const library = createMemoryLibraryStore();
+    const getBytesSpy = vi.spyOn(library, "getBytes");
+    const openVideoJob = vi.fn().mockResolvedValue({
+      job_id: "job_fast123",
+      preview_url: "http://stiksound-job.localhost/job_fast123/preview",
+      audio_url: null,
+      analysis: {
+        duration_ms: 4000,
+        width: 720,
+        height: 1280,
+        display_width: 720,
+        display_height: 1280,
+        rotation_deg: 0,
+        effective_fps: 30,
+        has_audio: false,
+        video_codec: "h264",
+        audio_codec: null,
+        container: "mp4"
+      },
+      metadata: { platform: "local", title: "clip" },
+      waveform_mins: null,
+      waveform_maxs: null,
+      source_size_bytes: 1024
+    });
+
+    const desktopLibrary = {
+      ...library,
+      async list() {
+        const rows = await library.list();
+        return rows.map((row) => ({
+          ...row,
+          previewUrl: `http://stiksound-job.localhost/library/${row.id}`
+        }));
+      },
+      openVideoJob
+    };
+
+    render(
+      <StikSoundMinimalApp
+        engine={createTestEngine()}
+        shell={{
+          saveArtifact: vi.fn(),
+          library: desktopLibrary,
+          socialVideo: {
+            getExtractorStatus: vi.fn(),
+            installExtractor: vi.fn(),
+            importSocialUrl: vi.fn(),
+            importLocalVideo: vi.fn(),
+            cancelJob: vi.fn().mockResolvedValue(undefined),
+            cleanupAllJobs: vi.fn().mockResolvedValue(undefined),
+            commitSticker: vi.fn(),
+            exportVideo: vi.fn()
+          }
+        }}
+        platform={{ videoStickers: true }}
+        initialLocale="es"
+      />
+    );
+
+    // Escape closes consent dialog without accepting
+    fireEvent.click(screen.getByTestId("open-library-btn"));
+    await waitFor(() => expect(screen.getByTestId("library-consent-dialog")).toBeTruthy());
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByTestId("library-consent-dialog")).toBeNull());
+    expect((await library.status()).consent).toBe("unset");
+
+    // Accept and seed a video entry, then open it via zero-copy openVideoJob
+    await library.setConsent("accepted");
+    const videoEntry = await library.put({
+      bytes: new Uint8Array([0, 0, 0, 1]),
+      sourceName: "clip.mp4",
+      format: "mp4",
+      kind: "video",
+      durationMs: 4000
+    });
+    fireEvent.click(screen.getByTestId("open-library-btn"));
+    await waitFor(() => expect(screen.getByTestId("library-item")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("library-item").querySelector("button")!);
+    await waitFor(() => expect(openVideoJob).toHaveBeenCalledWith(videoEntry.id));
+    await waitFor(() => expect(screen.getByTestId("social-video-editor")).toBeTruthy());
+    expect(getBytesSpy).not.toHaveBeenCalled();
+  });
+
+  it("supports favorites, collections CRUD, recent view, search, rename, auto-save toggle, and invalid entries", async () => {
+    const baseStore = createMemoryLibraryStore();
+    await baseStore.setConsent("accepted");
+    const img = await baseStore.put({
+      bytes: new Uint8Array([1, 2, 3]),
+      sourceName: "cat.png",
+      format: "png",
+      kind: "image"
+    });
+    const snd = await baseStore.put({
+      bytes: new Uint8Array([4, 5, 6]),
+      sourceName: "horn.mp3",
+      format: "mp3",
+      kind: "audio",
+      durationMs: 1200
+    });
+
+    const invalidId = "lib_badrow99";
+    let showInvalid = true;
+    const store = {
+      ...baseStore,
+      async list() {
+        const rows = await baseStore.list();
+        if (!showInvalid) return rows;
+        return [
+          ...rows,
+          {
+            id: invalidId,
+            kind: "image" as const,
+            format: "bin",
+            sourceName: "corrupt.dat",
+            byteLength: 0,
+            contentHash: "",
+            createdAt: "2026-01-01T00:00:00.000Z",
+            lastUsedAt: "2026-01-01T00:00:00.000Z",
+            missing: true,
+            invalid: true
+          }
+        ];
+      },
+      async delete(id: string) {
+        if (id === invalidId) {
+          showInvalid = false;
+          return;
+        }
+        return baseStore.delete(id);
+      }
+    };
+
+    render(
+      <StikSoundMinimalApp
+        engine={createTestEngine()}
+        shell={{ saveArtifact: vi.fn(), library: store }}
+        initialLocale="es"
+      />
+    );
+
+    fireEvent.click(screen.getByTestId("open-library-btn"));
+    await waitFor(() => expect(screen.getByTestId("library-view")).toBeTruthy());
+    await waitFor(() => expect(screen.getAllByTestId("library-item")).toHaveLength(2));
+
+    // Clicking an invalid entry shows localized invalid-entry error and keeps library open
+    const invalidBtn = screen
+      .getAllByTestId("library-item")
+      .find((el) => el.textContent?.includes("corrupt.dat"))!
+      .querySelector("button")!;
+    fireEvent.click(invalidBtn);
+    await waitFor(() => expect(screen.getByTestId("error-banner").textContent).toContain("inválida"));
+
+    // Delete the invalid entry with confirmation
+    fireEvent.click(screen.getByTestId(`library-delete-${invalidId}`));
+    fireEvent.click(screen.getByTestId("library-delete-confirm"));
+    await waitFor(() => expect(screen.getAllByTestId("library-item")).toHaveLength(1));
+
+    // Favorite the image and filter by Favorites
+    fireEvent.click(screen.getByTestId(`library-fav-${img.id}`));
+    await waitFor(() => expect(screen.getByTestId(`library-fav-${img.id}`).getAttribute("aria-pressed")).toBe("true"));
+    fireEvent.click(screen.getByTestId("library-filter-favorites"));
+    expect(screen.getAllByTestId("library-item")).toHaveLength(1);
+    fireEvent.click(screen.getByTestId("library-filter-favorites"));
+
+    // Create a collection, assign the image to it, rename the collection, then delete it
+    fireEvent.click(screen.getByTestId("library-collection-new-btn"));
+    fireEvent.change(screen.getByTestId("library-collection-name-input"), { target: { value: "Stickers" } });
+    fireEvent.click(screen.getByTestId("library-collection-create-submit"));
+    await waitFor(() => expect(screen.getByTestId("library-empty")).toBeTruthy());
+
+    // Switch back to all collections to assign cat.png to Stickers
+    fireEvent.change(screen.getByTestId("library-collection-select"), { target: { value: "all" } });
+    await waitFor(() => expect(screen.getAllByTestId("library-item")).toHaveLength(1));
+    fireEvent.click(screen.getByTestId(`library-col-${img.id}`));
+    const checkbox = screen.getByTestId(`library-col-picker-${img.id}`).querySelector('input[type="checkbox"]') as HTMLInputElement;
+    fireEvent.click(checkbox);
+    await waitFor(() => expect(checkbox.checked).toBe(true));
+
+    const cols = await baseStore.listCollections();
+    expect(cols).toHaveLength(1);
+    fireEvent.change(screen.getByTestId("library-collection-select"), { target: { value: cols[0]!.id } });
+    await waitFor(() => expect(screen.getByTestId("library-view").textContent).toContain("cat.png"));
+
+    fireEvent.click(screen.getByTestId("library-collection-rename-btn"));
+    fireEvent.change(screen.getByTestId("library-collection-rename-input"), { target: { value: "FavsPack" } });
+    fireEvent.click(screen.getByTestId("library-collection-rename-submit"));
+    await waitFor(() => expect(screen.getByTestId("library-collection-select").textContent).toContain("FavsPack"));
+
+    fireEvent.click(screen.getByTestId("library-collection-delete-btn"));
+    fireEvent.click(screen.getByTestId("library-collection-delete-confirm"));
+    await waitFor(() => expect((screen.getByTestId("library-collection-select") as HTMLSelectElement).value).toBe("all"));
+
+    // Rename cat.png inline
+    fireEvent.click(screen.getByTestId(`library-rename-${img.id}`));
+    fireEvent.change(screen.getByTestId(`library-rename-input-${img.id}`), { target: { value: "cute-cat.png" } });
+    fireEvent.click(screen.getByTestId(`library-rename-save-${img.id}`));
+    await waitFor(() => expect(screen.getByTestId("library-view").textContent).toContain("cute-cat.png"));
+
+    // Recent view shows both image and audio together, and search filters them
+    fireEvent.click(screen.getByTestId("library-filter-recent"));
+    await waitFor(() => expect(screen.getAllByTestId("library-item")).toHaveLength(2));
+    expect(screen.getByTestId("library-view").textContent).toContain(snd.sourceName);
+    fireEvent.change(screen.getByTestId("library-search-input"), { target: { value: "horn" } });
+    expect(screen.getAllByTestId("library-item")).toHaveLength(1);
+    fireEvent.change(screen.getByTestId("library-search-input"), { target: { value: "" } });
+
+    // Toggle auto-save off, return to Create, import new sticker, verify it was NOT added
+    fireEvent.click(screen.getByTestId("library-autosave-toggle"));
+    await waitFor(async () => expect((await baseStore.status()).autoSave).toBe(false));
+    fireEvent.click(screen.getByTestId("library-back"));
+
+    const newPng = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "temp.png", { type: "image/png" });
+    Object.defineProperty(newPng, "arrayBuffer", {
+      value: async () => new Uint8Array([0x89, 0x50, 0x4e, 0x47]).buffer
+    });
+    fireEvent.drop(screen.getByTestId("sticker-zone"), { dataTransfer: { files: [newPng] } });
+    await waitFor(() => expect(screen.getByTestId("sticker-loaded-badge").textContent).toContain("temp.png"));
+    expect(await baseStore.list()).toHaveLength(2);
   });
 });

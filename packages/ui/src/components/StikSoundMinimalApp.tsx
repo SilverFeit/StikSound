@@ -34,8 +34,12 @@ import {
   type SocialVideoBridge
 } from "../social-video-types";
 import { checkLatestRelease, type ReleaseInfo } from "../update-checker";
+import { libraryKindForFormat } from "../library/classify";
+import { generateLibraryThumbnail } from "../library/thumbnail";
+import type { LibraryEntryMeta, LibraryStore } from "../library/types";
 import { AudioModeSelector } from "./AudioModeSelector";
 import { CameraCaptureModal, type CameraCaptureBridge } from "./CameraCaptureModal";
+import { LibraryConsentDialog, LibraryView } from "./LibraryView";
 import { SocialVideoImportModal } from "./SocialVideoImportModal";
 import { SquareCropStage } from "./SquareCropStage";
 import { TimelineTrimBar } from "./TimelineTrimBar";
@@ -68,6 +72,8 @@ export interface ShellBridge {
   startAudioRecording?(): Promise<AudioRecordingSession>;
   /** Camera sticker capture bridge (live video + photo snapshot). */
   camera?: CameraCaptureBridge;
+  /** Local library of stickers and sounds. Absent in the headless CLI. */
+  library?: LibraryStore;
 }
 
 export interface PlatformOptions {
@@ -113,6 +119,18 @@ const LOCALES: Record<LocaleCode, UiLabels> = {
   zh: zhLocale,
   ar: arLocale
 };
+
+function videoMime(format: string): string {
+  if (format === "webm") return "video/webm";
+  if (format === "mov") return "video/quicktime";
+  return "video/mp4";
+}
+
+function arrayBufferPart(bytes: Uint8Array): ArrayBuffer {
+  const copy = new ArrayBuffer(bytes.byteLength);
+  new Uint8Array(copy).set(bytes);
+  return copy;
+}
 
 function audioMimeType(format: string): string {
   switch (format) {
@@ -163,6 +181,10 @@ export const StikSoundMinimalApp: React.FC<StikSoundMinimalAppProps> = ({
   const [socialModalOpen, setSocialModalOpen] = useState(false);
   const [socialInitialUrl, setSocialInitialUrl] = useState("");
   const [cameraModalOpen, setCameraModalOpen] = useState(false);
+  const [libraryOpen, setLibraryOpen] = useState(false);
+  const [libraryConsentOpen, setLibraryConsentOpen] = useState(false);
+  const [libraryConsentBusy, setLibraryConsentBusy] = useState(false);
+  const [libraryLocation, setLibraryLocation] = useState<string | null>(null);
   const [recordingStarting, setRecordingStarting] = useState(false);
   const [recordingMs, setRecordingMs] = useState<number | null>(null);
   const recordingSessionRef = useRef<AudioRecordingSession | null>(null);
@@ -315,6 +337,78 @@ export const StikSoundMinimalApp: React.FC<StikSoundMinimalAppProps> = ({
     [locale]
   );
 
+  const reportLibrarySaveError = useCallback(() => {
+    setErrorMessage(copy.librarySaveError);
+    setStatusMessage(null);
+  }, [copy.librarySaveError]);
+
+  const rememberAsset = useCallback(
+    async (state: ProjectWorkspaceState, which: "sticker" | "audio") => {
+      const store = shell.library;
+      if (!store) return;
+      try {
+        const current = await store.status();
+        if (current.consent !== "accepted" || current.autoSave === false) return;
+        if (which === "sticker") {
+          const stickerAsset = state.manifest.stickers[0];
+          const assetBytes = stickerAsset ? state.assets.get(stickerAsset.file) : undefined;
+          if (!stickerAsset || !assetBytes) return;
+          const kind = libraryKindForFormat(stickerAsset.format);
+          const thumb = await generateLibraryThumbnail(
+            assetBytes,
+            kind,
+            stickerAsset.format,
+            stickerAsset.animated
+          ).catch(() => null);
+          await store.put({
+            bytes: assetBytes,
+            sourceName: stickerAsset.source_name,
+            kind,
+            format: stickerAsset.format,
+            width: stickerAsset.width,
+            height: stickerAsset.height,
+            durationMs: stickerAsset.duration_ms,
+            animated: stickerAsset.animated,
+            thumbBytes: thumb?.bytes,
+            thumbMime: thumb?.mime
+          });
+          return;
+        }
+        const audioAsset = state.manifest.audios[0];
+        if (!audioAsset || audioAsset.source.type === "video-track") return;
+        const assetBytes = state.assets.get(audioAsset.file);
+        if (!assetBytes) return;
+        await store.put({
+          bytes: assetBytes,
+          sourceName: audioAsset.source_name,
+          kind: "audio",
+          format: audioAsset.format,
+          durationMs: audioAsset.duration_ms
+        });
+      } catch {
+        reportLibrarySaveError();
+      }
+    },
+    [shell.library, reportLibrarySaveError]
+  );
+
+  const rememberVideoJob = useCallback(
+    async (job: ImportedVideoJob) => {
+      const store = shell.library;
+      if (!store?.putVideoJob) return;
+      try {
+        const current = await store.status();
+        if (current.consent !== "accepted" || current.autoSave === false) return;
+        const fallbackExt = job.analysis.container || "mp4";
+        const sourceName = job.metadata.title?.trim() || `video.${fallbackExt}`;
+        await store.putVideoJob(job.job_id, sourceName);
+      } catch {
+        reportLibrarySaveError();
+      }
+    },
+    [shell.library, reportLibrarySaveError]
+  );
+
   const clearActiveVideoJob = useCallback(() => {
     const prevId = activeVideoJobIdRef.current;
     if (prevId && shell.socialVideo) {
@@ -325,7 +419,7 @@ export const StikSoundMinimalApp: React.FC<StikSoundMinimalAppProps> = ({
   }, [shell.socialVideo]);
 
   const handleVideoJobImported = useCallback(
-    (job: ImportedVideoJob) => {
+    (job: ImportedVideoJob, options?: { skipRemember?: boolean }) => {
       stopPlayback();
       const prevId = activeVideoJobIdRef.current;
       if (prevId && prevId !== job.job_id && shell.socialVideo) {
@@ -355,8 +449,11 @@ export const StikSoundMinimalApp: React.FC<StikSoundMinimalAppProps> = ({
         setStatusMessage(copy.socialNoAudioBadge);
       }
       setVideoIsPlaying(true);
+      if (!options?.skipRemember) {
+        void rememberVideoJob(job);
+      }
     },
-    [stopPlayback, shell.socialVideo, maxDurationMs, copy.socialNoAudioBadge]
+    [stopPlayback, shell.socialVideo, maxDurationMs, copy.socialNoAudioBadge, rememberVideoJob]
   );
 
   // Keep the ephemeral social video preview looped strictly inside [videoStartMs, videoEndMs].
@@ -442,7 +539,12 @@ export const StikSoundMinimalApp: React.FC<StikSoundMinimalAppProps> = ({
   );
 
   const importStickerBytes = useCallback(
-    async (bytes: Uint8Array, name: string, rawFile?: File) => {
+    async (
+      bytes: Uint8Array,
+      name: string,
+      rawFile?: File,
+      options?: { skipRemember?: boolean }
+    ): Promise<boolean> => {
       // On Desktop with socialVideo bridge, route local video files through the FFmpeg ephemeral pipeline
       if (shell.socialVideo && rawFile && (rawFile.type.startsWith("video/") || /\.(mp4|mov|m4v|webm)$/i.test(name))) {
         setIsBusy(true);
@@ -450,13 +552,14 @@ export const StikSoundMinimalApp: React.FC<StikSoundMinimalAppProps> = ({
         setStatusMessage(null);
         try {
           const job = await shell.socialVideo.importLocalVideo(rawFile);
-          handleVideoJobImported(job);
+          handleVideoJobImported(job, options);
+          return true;
         } catch (err) {
           handleError(err);
+          return false;
         } finally {
           setIsBusy(false);
         }
-        return;
       }
       clearActiveVideoJob();
       setIsBusy(true);
@@ -471,8 +574,13 @@ export const StikSoundMinimalApp: React.FC<StikSoundMinimalAppProps> = ({
         if (nextSticker && isVideoFormat(nextSticker.format) && nextSticker.audio_mode === "none") {
           setStatusMessage(copy.videoSilentToast);
         }
+        if (!options?.skipRemember) {
+          await rememberAsset(next, "sticker");
+        }
+        return true;
       } catch (err) {
         handleError(err);
+        return false;
       } finally {
         setIsBusy(false);
       }
@@ -485,12 +593,13 @@ export const StikSoundMinimalApp: React.FC<StikSoundMinimalAppProps> = ({
       project,
       effectiveMaxAudioMs,
       handleError,
-      copy
+      copy,
+      rememberAsset
     ]
   );
 
   const importAudioBytes = useCallback(
-    async (bytes: Uint8Array, name: string) => {
+    async (bytes: Uint8Array, name: string, options?: { skipRemember?: boolean }): Promise<boolean> => {
       stopPlayback();
       setIsBusy(true);
       setErrorMessage(null);
@@ -506,13 +615,18 @@ export const StikSoundMinimalApp: React.FC<StikSoundMinimalAppProps> = ({
           effectiveMaxAudioMs
         );
         setProject(next);
+        if (!options?.skipRemember) {
+          await rememberAsset(next, "audio");
+        }
+        return true;
       } catch (err) {
         handleError(err);
+        return false;
       } finally {
         setIsBusy(false);
       }
     },
-    [controller, project, effectiveMaxAudioMs, handleError, stopPlayback]
+    [controller, project, effectiveMaxAudioMs, handleError, stopPlayback, rememberAsset]
   );
 
   const importMyInstantsUrl = useCallback(
@@ -539,14 +653,157 @@ export const StikSoundMinimalApp: React.FC<StikSoundMinimalAppProps> = ({
         const next = await controller.importAudioUrl(project, rawUrl, effectiveMaxAudioMs);
         setProject(next);
         setUrlInput("");
+        await rememberAsset(next, "audio");
       } catch (err) {
         handleError(err);
       } finally {
         setIsBusy(false);
       }
     },
-    [controller, project, effectiveMaxAudioMs, handleError, stopPlayback, shell.socialVideo, copy.socialUrlDesktopOnly]
+    [controller, project, effectiveMaxAudioMs, handleError, stopPlayback, shell.socialVideo, copy.socialUrlDesktopOnly, rememberAsset]
   );
+
+  const useLibraryEntry = useCallback(
+    async (entry: LibraryEntryMeta) => {
+      const store = shell.library;
+      if (!store) return;
+      if (entry.invalid) {
+        setErrorMessage(copy.libraryInvalidEntry);
+        setStatusMessage(null);
+        return;
+      }
+      if (entry.missing) {
+        setErrorMessage(copy.libraryMissingFile);
+        setStatusMessage(null);
+        return;
+      }
+      // Desktop zero-copy fast path: open video directly from library folder on disk
+      if (entry.kind === "video" && shell.socialVideo && store.openVideoJob) {
+        setIsBusy(true);
+        setErrorMessage(null);
+        setStatusMessage(null);
+        try {
+          const job = await store.openVideoJob(entry.id);
+          handleVideoJobImported(job, { skipRemember: true });
+          await store.touch(entry.id).catch(() => undefined);
+          setLibraryOpen(false);
+        } catch (err) {
+          const msg = String(err ?? "");
+          if (msg.includes("missing-library-file")) {
+            setErrorMessage(copy.libraryMissingFile);
+            setStatusMessage(null);
+          } else {
+            handleError(err);
+          }
+        } finally {
+          setIsBusy(false);
+        }
+        return;
+      }
+
+      let bytes: Uint8Array | null;
+      try {
+        bytes = await store.getBytes(entry.id);
+      } catch {
+        setErrorMessage(copy.libraryLoadError);
+        setStatusMessage(null);
+        return;
+      }
+      if (!bytes) {
+        setErrorMessage(copy.libraryMissingFile);
+        setStatusMessage(null);
+        return;
+      }
+      const ext = entry.format === "jpeg" ? "jpg" : entry.format;
+      const base = entry.sourceName.trim() || `library.${ext}`;
+      const lower = base.toLowerCase();
+      const hasExt =
+        lower.endsWith(`.${ext}`) || (entry.format === "jpeg" && lower.endsWith(".jpeg"));
+      const name = hasExt ? base : `${base}.${ext}`;
+      const loaded =
+        entry.kind === "audio"
+          ? await importAudioBytes(bytes, name, { skipRemember: true })
+          : entry.kind === "video" && shell.socialVideo
+            ? await importStickerBytes(
+                bytes,
+                name,
+                new File([arrayBufferPart(bytes)], name, { type: videoMime(entry.format) }),
+                { skipRemember: true }
+              )
+            : await importStickerBytes(bytes, name, undefined, { skipRemember: true });
+      if (!loaded) return;
+      await store.touch(entry.id).catch(() => undefined);
+      setLibraryOpen(false);
+    },
+    [
+      shell.library,
+      shell.socialVideo,
+      copy.libraryInvalidEntry,
+      copy.libraryMissingFile,
+      copy.libraryLoadError,
+      handleVideoJobImported,
+      handleError,
+      importAudioBytes,
+      importStickerBytes
+    ]
+  );
+
+  const openLibrary = useCallback(async () => {
+    const store = shell.library;
+    if (!store) return;
+    setMenuOpen(false);
+    setDownloadMenuOpen(false);
+    if (libraryOpen) {
+      setLibraryOpen(false);
+      return;
+    }
+    try {
+      const current = await store.status();
+      if (current.consent === "accepted") {
+        setLibraryConsentOpen(false);
+        setLibraryOpen(true);
+        return;
+      }
+      setLibraryLocation(current.locationLabel);
+      setLibraryConsentOpen(true);
+    } catch {
+      setErrorMessage(copy.libraryLoadError);
+      setStatusMessage(null);
+    }
+  }, [shell.library, libraryOpen, copy.libraryLoadError]);
+
+  const acceptLibrary = useCallback(async () => {
+    const store = shell.library;
+    if (!store || libraryConsentBusy) return;
+    setLibraryConsentBusy(true);
+    try {
+      const current = await store.setConsent("accepted");
+      setLibraryLocation(current.locationLabel);
+      setLibraryConsentOpen(false);
+      setLibraryOpen(true);
+    } catch {
+      setErrorMessage(copy.libraryLoadError);
+      setStatusMessage(null);
+    } finally {
+      setLibraryConsentBusy(false);
+    }
+  }, [shell.library, libraryConsentBusy, copy.libraryLoadError]);
+
+  const declineLibrary = useCallback(async () => {
+    const store = shell.library;
+    if (libraryConsentBusy) return;
+    setLibraryConsentBusy(true);
+    if (store) {
+      try {
+        await store.setConsent("declined");
+      } catch {
+        // A failed refusal still leaves the media folder uncreated.
+      }
+    }
+    setLibraryConsentBusy(false);
+    setLibraryConsentOpen(false);
+    setLibraryOpen(false);
+  }, [shell.library, libraryConsentBusy]);
 
   const cancelRecording = useCallback(() => {
     const session = recordingSessionRef.current;
@@ -613,6 +870,7 @@ export const StikSoundMinimalApp: React.FC<StikSoundMinimalAppProps> = ({
 
   const handleGlobalPaste = useCallback(
     async (e: ClipboardEvent) => {
+      if (libraryOpen || libraryConsentOpen) return;
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) {
         return;
@@ -676,7 +934,15 @@ export const StikSoundMinimalApp: React.FC<StikSoundMinimalAppProps> = ({
         }
       }
     },
-    [importStickerBytes, importMyInstantsUrl, allowMyInstantsUrl, shell.socialVideo, copy.socialUrlDesktopOnly]
+    [
+      libraryOpen,
+      libraryConsentOpen,
+      importStickerBytes,
+      importMyInstantsUrl,
+      allowMyInstantsUrl,
+      shell.socialVideo,
+      copy.socialUrlDesktopOnly
+    ]
   );
 
   useEffect(() => {
@@ -1185,6 +1451,17 @@ export const StikSoundMinimalApp: React.FC<StikSoundMinimalAppProps> = ({
           </div>
 
           <div className="stik-right-actions">
+            {shell.library && (
+              <button
+                type="button"
+                data-testid="open-library-btn"
+                className={`stik-sidepanel-btn stik-library-btn${libraryOpen ? " active" : ""}`}
+                aria-pressed={libraryOpen}
+                onClick={() => void openLibrary()}
+              >
+                {copy.libraryBtn}
+              </button>
+            )}
             <button
               type="button"
               data-testid="overflow-menu-btn"
@@ -1317,6 +1594,8 @@ export const StikSoundMinimalApp: React.FC<StikSoundMinimalAppProps> = ({
                         setMaxDurationMs(10_000);
                       }
                       setProject(opened);
+                      void rememberAsset(opened, "sticker");
+                      void rememberAsset(opened, "audio");
                     }
                   } else {
                     projectZipInputRef.current?.click();
@@ -1391,7 +1670,10 @@ export const StikSoundMinimalApp: React.FC<StikSoundMinimalAppProps> = ({
           if (f) {
             try {
               setReadyArtifact(null);
-              setProject(await controller.openProject(new Uint8Array(await f.arrayBuffer())));
+              const opened = await controller.openProject(new Uint8Array(await f.arrayBuffer()));
+              setProject(opened);
+              void rememberAsset(opened, "sticker");
+              void rememberAsset(opened, "audio");
             } catch (err) {
               handleError(err);
             }
@@ -1400,6 +1682,51 @@ export const StikSoundMinimalApp: React.FC<StikSoundMinimalAppProps> = ({
         }}
       />
 
+      {libraryOpen && shell.library ? (
+        <LibraryView
+          store={shell.library}
+          allowVideo={allowVideoStickers}
+          busy={isBusy}
+          onBack={() => setLibraryOpen(false)}
+          onUse={(entry) => void useLibraryEntry(entry)}
+          labels={{
+            back: copy.libraryBack,
+            tabMedia: copy.libraryTabMedia,
+            tabAudio: copy.libraryTabAudio,
+            filterGif: copy.libraryFilterGif,
+            filterVideo: copy.libraryFilterVideo,
+            filterImage: copy.libraryFilterImage,
+            empty: copy.libraryEmpty,
+            loading: copy.libraryLoading,
+            loadError: copy.libraryLoadError,
+            retry: copy.libraryRetry,
+            delete: copy.libraryDelete,
+            deleteConfirm: copy.libraryDeleteConfirm,
+            deleteCancel: copy.libraryDeleteCancel,
+            missingFile: copy.libraryMissingFile,
+            loadMore: copy.libraryLoadMore,
+            playPreview: copy.playPreview,
+            stopPreview: copy.stopPreview,
+            favorites: copy.libraryFavorites,
+            recent: copy.libraryRecent,
+            searchPlaceholder: copy.librarySearchPlaceholder,
+            collectionsAll: copy.libraryCollectionsAll,
+            collectionNew: copy.libraryCollectionNew,
+            collectionNamePlaceholder: copy.libraryCollectionNamePlaceholder,
+            collectionRename: copy.libraryCollectionRename,
+            collectionDeleteConfirm: copy.libraryCollectionDeleteConfirm,
+            collectionEmpty: copy.libraryCollectionEmpty,
+            collectionsBtn: copy.libraryCollectionsBtn,
+            rename: copy.libraryRename,
+            save: copy.librarySave,
+            invalidEntry: copy.libraryInvalidEntry,
+            autoSave: copy.libraryAutoSave,
+            openFolder: copy.libraryOpenFolder,
+            animatedBadge: copy.libraryAnimatedBadge
+          }}
+        />
+      ) : (
+      <>
       {readyArtifact ? (
         <main className="stik-preview-ready-card" data-testid="video-preview-ready">
           {readyVideoUrl ? (
@@ -1666,6 +1993,8 @@ export const StikSoundMinimalApp: React.FC<StikSoundMinimalAppProps> = ({
           </label>
         </div>
       )}
+      </>
+      )}
 
       {(errorMessage || statusMessage) && (
         <div
@@ -1676,7 +2005,7 @@ export const StikSoundMinimalApp: React.FC<StikSoundMinimalAppProps> = ({
         </div>
       )}
 
-      {(!activeVideoJob || videoAudioMode === "replaced") && (
+      {!libraryOpen && (!activeVideoJob || videoAudioMode === "replaced") && (
         <TimelineTrimBar
           hasAudio={Boolean(audio)}
           durationMs={audio?.duration_ms ?? 0}
@@ -1715,6 +2044,23 @@ export const StikSoundMinimalApp: React.FC<StikSoundMinimalAppProps> = ({
             recordBtn: copy.recordBtn,
             stopRecordBtn: copy.stopRecordBtn
           }}
+        />
+      )}
+
+      {libraryConsentOpen && shell.library && (
+        <LibraryConsentDialog
+          locationLabel={libraryLocation}
+          busy={libraryConsentBusy}
+          labels={{
+            title: copy.libraryConsentTitle,
+            bodyBrowser: copy.libraryConsentBodyBrowser,
+            bodyDesktop: copy.libraryConsentBodyDesktop,
+            accept: copy.libraryConsentAccept,
+            decline: copy.libraryConsentDecline
+          }}
+          onAccept={() => void acceptLibrary()}
+          onDecline={() => void declineLibrary()}
+          onDismiss={() => setLibraryConsentOpen(false)}
         />
       )}
 

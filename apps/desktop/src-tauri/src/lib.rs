@@ -1,3 +1,4 @@
+mod library;
 mod protocol;
 
 use std::collections::HashMap;
@@ -1026,6 +1027,178 @@ fn ensure_isolated_webview2_data_dir() {
     }
 }
 
+fn extract_video_thumb_jpeg(ffmpeg_bin: &Path, source_path: &Path) -> Option<Vec<u8>> {
+    let temp_dir = std::env::temp_dir();
+    let thumb_path = temp_dir.join(format!(
+        "stiksound-thumb-{}-{}.jpg",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    let mut cmd = std::process::Command::new(ffmpeg_bin);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    cmd.args([
+        "-y",
+        "-ss",
+        "0.1",
+        "-i",
+    ])
+    .arg(source_path)
+    .args([
+        "-vframes",
+        "1",
+        "-vf",
+        "scale=256:256:force_original_aspect_ratio=decrease",
+        "-q:v",
+        "6",
+    ])
+    .arg(&thumb_path)
+    .stdin(std::process::Stdio::null())
+    .stdout(std::process::Stdio::null())
+    .stderr(std::process::Stdio::null());
+
+    let ok = cmd.status().map(|s| s.success()).unwrap_or(false);
+    let bytes = if ok {
+        std::fs::read(&thumb_path).ok().filter(|b| !b.is_empty())
+    } else {
+        None
+    };
+    let _ = std::fs::remove_file(&thumb_path);
+    bytes
+}
+
+#[tauri::command]
+async fn library_put_job_source(
+    app: tauri::AppHandle,
+    state: State<'_, AppImportState>,
+    job_id: String,
+    source_name: String,
+) -> Result<library::LibraryEntryDto, String> {
+    if !stiksound_social_import::is_safe_job_id(&job_id) {
+        return Err("invalid-job-id".to_string());
+    }
+    let (source_path, format, width, height, duration_ms) = {
+        let jobs = state.jobs.lock().map_err(|_| "library-locked".to_string())?;
+        let record = jobs.get(&job_id).ok_or_else(|| "missing-job".to_string())?;
+        (
+            record.source_path.clone(),
+            record.analysis.container.clone(),
+            record.analysis.display_width,
+            record.analysis.display_height,
+            record.analysis.duration_ms,
+        )
+    };
+    let ffmpeg_bin =
+        resolve_ffmpeg_for_app(state.resource_dir.as_deref(), &state.tool_mgr)
+            .ok()
+            .map(|(ff, _)| ff);
+    let root = library::data_root(&app);
+    tauri::async_runtime::spawn_blocking(move || {
+        let thumb_bytes = ffmpeg_bin
+            .as_deref()
+            .and_then(|ff| extract_video_thumb_jpeg(ff, &source_path));
+        let thumb_mime = thumb_bytes.as_ref().map(|_| "image/jpeg".to_string());
+        library::put_copied_file(
+            &root,
+            &source_path,
+            library::CopiedFileMeta {
+                source_name,
+                format,
+                width: Some(width),
+                height: Some(height),
+                duration_ms: Some(duration_ms),
+                thumb_bytes,
+                thumb_mime,
+            },
+        )
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
+#[tauri::command]
+async fn library_open_video_job(
+    app: tauri::AppHandle,
+    state: State<'_, AppImportState>,
+    id: String,
+) -> Result<ImportedVideoJobDto, String> {
+    let root = library::data_root(&app);
+    let lookup_id = id.clone();
+    let media = tauri::async_runtime::spawn_blocking(move || {
+        library::resolve_media_file(&root, &lookup_id)
+    })
+    .await
+    .map_err(|err| err.to_string())??
+    .ok_or_else(|| "missing-library-file".to_string())?;
+
+    if media.kind != "video" {
+        return Err("unsupported-video: Selected library entry is not a video".to_string());
+    }
+
+    let (ffmpeg_bin, ffprobe_bin) =
+        resolve_ffmpeg_for_app(state.resource_dir.as_deref(), &state.tool_mgr)?;
+
+    let workspace = state.workspace_mgr.create_job().map_err(|e| e.to_string())?;
+    let container = match media.format.as_str() {
+        "mov" => "mov",
+        "webm" => "webm",
+        _ => "mp4",
+    };
+    let source_path = workspace.source_dir.join(format!("source.{container}"));
+    let size_bytes = match tokio::fs::copy(&media.path, &source_path).await {
+        Ok(len) if len > 0 => len,
+        Ok(_) => {
+            let _ = state.workspace_mgr.cleanup_job(&workspace.job_id);
+            return Err("unsupported-video: Selected video file is empty".to_string());
+        }
+        Err(e) => {
+            let _ = state.workspace_mgr.cleanup_job(&workspace.job_id);
+            return Err(format!("encode-failed: Failed to stage library video: {e}"));
+        }
+    };
+
+    let title = Path::new(&media.source_name)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .map(|s| s.chars().take(120).collect());
+
+    let metadata = SocialVideoMetadata {
+        platform: SocialPlatform::Local,
+        original_url: None,
+        resolved_url: None,
+        video_id: None,
+        author: None,
+        title,
+        thumbnail_url: None,
+        duration_ms: None,
+        width: None,
+        height: None,
+        fps: None,
+        video_codec: None,
+        has_audio: None,
+        audio_codec: None,
+        available_heights: vec![],
+    };
+
+    finalize_imported_video_job(
+        &state,
+        workspace,
+        source_path,
+        container,
+        size_bytes,
+        metadata,
+        &ffmpeg_bin,
+        &ffprobe_bin,
+    )
+    .await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     #[cfg(target_os = "windows")]
@@ -1035,8 +1208,9 @@ pub fn run() {
     let protocol_registry = jobs_registry.clone();
 
     tauri::Builder::default()
-        .register_uri_scheme_protocol("stiksound-job", move |_ctx, request| {
-            handle_job_protocol(&protocol_registry, request)
+        .register_uri_scheme_protocol("stiksound-job", move |ctx, request| {
+            let root = library::data_root(ctx.app_handle());
+            handle_job_protocol(&protocol_registry, Some(&root), request)
         })
         .setup(move |app| {
             let cache_base = app
@@ -1100,7 +1274,25 @@ pub fn run() {
             cmd_cleanup_all_video_jobs,
             cmd_commit_video_sticker,
             cmd_export_video_job,
-            cmd_encode_animated_webp_gif
+            cmd_encode_animated_webp_gif,
+            library::library_status,
+            library::library_set_consent,
+            library::library_set_auto_save,
+            library::library_list,
+            library::library_put,
+            library::library_get,
+            library::library_touch,
+            library::library_delete,
+            library::library_toggle_favorite,
+            library::library_rename_entry,
+            library::library_list_collections,
+            library::library_create_collection,
+            library::library_rename_collection,
+            library::library_delete_collection,
+            library::library_set_entry_collections,
+            library::library_open_folder,
+            library_put_job_source,
+            library_open_video_job
         ])
         .run(tauri::generate_context!())
         .expect("error while running StikSound desktop application");
