@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -357,5 +357,51 @@ describe("apps/cli headless commands (no FFmpeg required)", () => {
     const badHost = await invoke(["create", pngPath, "-u", "https://evil.example/media/sounds/a.mp3", "--json"]);
     expect(badHost.code).toBe(1);
     expect(JSON.parse(badHost.stderr).error.code).toBe("url-rejected");
+  });
+
+  it("supports `stiksound pack` with --help, --dry-run, --json, partial failure exit 1, and flag validation", async () => {
+    const packHelp = await invoke(["pack", "--help"]);
+    expect(packHelp.code).toBe(0);
+    expect(packHelp.stdout).toContain("--audio-mode");
+    expect(packHelp.stdout).toContain("--dry-run");
+
+    const packIn = path.join(workDir, "cli-pack-in");
+    await mkdir(packIn, { recursive: true });
+    await writeFile(path.join(packIn, "cat.png"), makeTinyPng(100, 100));
+    await writeFile(path.join(packIn, "cat.wav"), makeToneWav(1500));
+
+    // Reject --text and --copy with exit 2
+    expect((await invoke(["pack", packIn, "--text", "nope"])).code).toBe(2);
+    expect((await invoke(["pack", packIn, "--copy"])).code).toBe(2);
+
+    // Dry run returns 0 without exporting files
+    const dry = await invoke(["pack", packIn, "--profile", "video-mp4", "--dry-run", "--json"]);
+    expect(dry.code).toBe(0);
+    const dryJson = JSON.parse(dry.stdout);
+    expect(dryJson.summary).toMatchObject({ to_export: 1, failed: 0 });
+
+    // Real pack export returns 0 on clean success
+    const okOut = path.join(workDir, "cli-pack-ok");
+    const okRun = await invoke(["pack", packIn, "--profile", "video-mp4", "-o", okOut, "--json"]);
+    expect(okRun.code).toBe(0);
+    expect(JSON.parse(okRun.stdout)).toMatchObject({
+      kind: "stiksound-pack",
+      summary: { exported: 1, failed: 0 }
+    });
+
+    // Partial failure returns exit code 1
+    await writeFile(
+      path.join(packIn, "bad_anim.gif"),
+      new Uint8Array([
+        0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x02, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00,
+        0x2c, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x02, 0x00, 0x00, 0x02, 0x00,
+        0x2c, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x02, 0x00, 0x00, 0x02, 0x00,
+        0x3b
+      ])
+    );
+    const partialOut = path.join(workDir, "cli-pack-partial");
+    const partialRun = await invoke(["pack", packIn, "--profile", "standard-webp", "-o", partialOut, "--json"]);
+    expect(partialRun.code).toBe(1);
+    expect(JSON.parse(partialRun.stdout).summary).toMatchObject({ exported: 1, failed: 1 });
   });
 });

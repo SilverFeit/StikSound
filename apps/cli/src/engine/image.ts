@@ -32,7 +32,7 @@ export async function probeVideoClip(binaries: FfmpegBinaries, filePath: string)
     if (err instanceof StikSoundError) throw err;
     throw new StikSoundError("unsupported-video", "FFmpeg could not read the video file.");
   }
-  const video = probed.streams.find((stream) => stream.codecType === "video");
+  const video = probed.streams.find((stream) => stream.codecType === "video" && !stream.attachedPic);
   if (!video || video.width <= 0 || video.height <= 0) {
     throw new StikSoundError("unsupported-video", "The file has no readable video track.");
   }

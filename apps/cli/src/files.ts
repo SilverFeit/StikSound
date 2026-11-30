@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { link, mkdir, open, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { link, mkdir, open, readdir, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { StikSoundError } from "@stiksound/core";
@@ -202,5 +202,103 @@ export async function isExistingDirectory(targetPath: string): Promise<boolean> 
     return (await stat(targetPath)).isDirectory();
   } catch {
     return false;
+  }
+}
+
+async function resolveCanonicalAncestor(targetPath: string): Promise<string> {
+  const resolved = path.resolve(targetPath);
+  const trailing: string[] = [];
+  let cursor = resolved;
+  while (true) {
+    try {
+      const real = await realpath(cursor);
+      return trailing.length === 0 ? real : path.join(real, ...trailing.reverse());
+    } catch {
+      const parent = path.dirname(cursor);
+      if (parent === cursor) {
+        return resolved;
+      }
+      trailing.push(path.basename(cursor));
+      cursor = parent;
+    }
+  }
+}
+
+function normalizeForComparison(p: string): string {
+  const normalized = path.normalize(p);
+  return process.platform === "win32" ? normalized.toLowerCase() : normalized;
+}
+
+/**
+ * Ensures `outputPath` is neither equal to `inputDir` nor nested inside it,
+ * preventing a pack run from writing artifacts inside the folder being scanned.
+ */
+export async function assertOutputOutsideInput(inputDir: string, outputPath: string): Promise<void> {
+  const canonicalInput = normalizeForComparison(await resolveCanonicalAncestor(inputDir));
+  const canonicalOutput = normalizeForComparison(await resolveCanonicalAncestor(outputPath));
+  const rel = path.relative(canonicalInput, canonicalOutput);
+  if (rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel))) {
+    throw new CliInputError(
+      `Output path "${outputPath}" cannot be inside the input directory "${inputDir}".`
+    );
+  }
+}
+
+/**
+ * Picks a pack directory under `parentDir` without merging into a non-empty existing folder.
+ * Uses `baseName` when it does not exist or is an empty directory; otherwise `baseName-2` .. `baseName-999`.
+ */
+export async function reservePackDirectory(parentDir: string, baseName: string): Promise<string> {
+  const safeBase = path.basename(baseName).trim() || "pack";
+  if (safeBase === "." || safeBase === "..") {
+    throw new CliInputError(`Invalid pack directory name: ${baseName}`);
+  }
+  for (let index = 1; index <= 999; index++) {
+    const candidate = path.join(parentDir, index === 1 ? safeBase : `${safeBase}-${index}`);
+    try {
+      const info = await stat(candidate);
+      if (info.isDirectory()) {
+        const entries = await readdir(candidate);
+        if (entries.length === 0) {
+          return candidate;
+        }
+      }
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+        return candidate;
+      }
+      throw new CliInputError(`Could not inspect output directory: ${candidate}`);
+    }
+  }
+  throw new CliInputError(`Too many pack directories named ${safeBase} in ${parentDir}.`);
+}
+
+export interface FilePrefix {
+  bytes: Uint8Array;
+  size: number;
+  truncated: boolean;
+}
+
+/** Reads up to `maxBytes` from the start of a regular file using a single open handle. */
+export async function readFilePrefix(filePath: string, maxBytes: number): Promise<FilePrefix> {
+  const handle = await open(filePath, "r");
+  try {
+    const info = await handle.stat();
+    if (!info.isFile()) {
+      throw new CliInputError(`Not a regular file: ${filePath}`);
+    }
+    const toRead = Math.min(info.size, maxBytes);
+    if (toRead === 0) {
+      return { bytes: new Uint8Array(0), size: 0, truncated: false };
+    }
+    const buffer = Buffer.allocUnsafe(toRead);
+    const { bytesRead } = await handle.read(buffer, 0, toRead, 0);
+    return {
+      bytes: new Uint8Array(buffer.buffer, buffer.byteOffset, bytesRead),
+      size: info.size,
+      truncated: info.size > bytesRead
+    };
+  } finally {
+    await handle.close();
   }
 }

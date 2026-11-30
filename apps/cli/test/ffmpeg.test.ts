@@ -54,19 +54,21 @@ describe("apps/cli ffmpeg helpers (cross-platform)", () => {
     });
   });
 
-  it("parses ffprobe JSON including display rotation", () => {
+  it("parses ffprobe JSON including display rotation and attached_pic disposition", () => {
     const parsed = parseProbeJson(
       JSON.stringify({
         format: { duration: "4.25" },
         streams: [
           { codec_type: "video", codec_name: "h264", width: 1080, height: 1920, side_data_list: [{ rotation: -90 }] },
+          { codec_type: "video", codec_name: "mjpeg", width: 500, height: 500, disposition: { attached_pic: 1 } },
           { codec_type: "audio", codec_name: "aac", sample_rate: "48000", channels: 2, duration: "4.2" }
         ]
       })
     );
     expect(parsed.durationMs).toBe(4250);
-    expect(parsed.streams[0]).toMatchObject({ codecType: "video", rotation: 270, width: 1080, height: 1920 });
-    expect(parsed.streams[1]).toMatchObject({ codecType: "audio", sampleRate: 48000, channels: 2, durationMs: 4200 });
+    expect(parsed.streams[0]).toMatchObject({ codecType: "video", rotation: 270, width: 1080, height: 1920, attachedPic: false });
+    expect(parsed.streams[1]).toMatchObject({ codecType: "video", codecName: "mjpeg", attachedPic: true });
+    expect(parsed.streams[2]).toMatchObject({ codecType: "audio", sampleRate: 48000, channels: 2, durationMs: 4200, attachedPic: false });
   });
 
   it("validates matte colors and constructs safe ffmpeg args", () => {

@@ -1,3 +1,4 @@
+import { randomInt } from "node:crypto";
 import path from "node:path";
 import {
   EXPORT_PROFILES,
@@ -12,9 +13,12 @@ import {
   type ProjectWorkspaceState,
   type SoundProvider
 } from "@stiksound/core";
-import { sniffAudioContainer, sniffVideoContainer } from "@stiksound/media-web";
+import { sniffAudioContainer, sniffImageHeader, sniffVideoContainer } from "@stiksound/media-web";
 import {
+  MissingGifApiKeyError,
   MyInstantsProvider,
+  TenorGifProvider,
+  type GifCatalogProvider,
   type MyInstantsSearchOptions,
   type MyInstantsSearchResult
 } from "@stiksound/providers";
@@ -80,6 +84,7 @@ export interface ServiceContext {
   engine: CliMediaEngine;
   controller: ProjectController;
   providers: SoundProvider[];
+  gifProvider: GifCatalogProvider;
   outputDir: string;
   copyToClipboard: ClipboardCopier;
   pathOptions: ResolvePathOptions;
@@ -88,6 +93,7 @@ export interface ServiceContext {
 export interface ServiceOptions {
   engine?: CliMediaEngine;
   providers?: SoundProvider[];
+  gifProvider?: GifCatalogProvider;
   outputDir?: string;
   copyToClipboard?: ClipboardCopier;
   allowRelativePaths?: boolean;
@@ -96,11 +102,14 @@ export interface ServiceOptions {
 
 export function createServiceContext(options: ServiceOptions = {}): ServiceContext {
   const engine = options.engine ?? new NodeMediaEngine();
-  const providers = options.providers ?? [new MyInstantsProvider(createGuardedFetch())];
+  const guardedFetch = createGuardedFetch();
+  const providers = options.providers ?? [new MyInstantsProvider(guardedFetch)];
+  const gifProvider = options.gifProvider ?? new TenorGifProvider(guardedFetch);
   return {
     engine,
     controller: new ProjectController(engine, providers),
     providers,
+    gifProvider,
     outputDir: options.outputDir ?? defaultOutputDir(),
     copyToClipboard: options.copyToClipboard ?? copyFileToClipboard,
     pathOptions: {
@@ -388,6 +397,109 @@ export async function searchSounds(
       locale,
       count: results.length,
       results
+    }
+  };
+}
+
+export interface SearchMemeGifsOptions {
+  query?: string;
+  random?: boolean;
+  limit?: number;
+  pick?: "list" | "one";
+  saveDir?: string;
+}
+
+export async function searchMemeGifs(
+  context: ServiceContext,
+  options: SearchMemeGifsOptions
+): Promise<ServiceResult> {
+  const random = Boolean(options.random);
+  const query = options.query?.trim() || "";
+  if (!query && !random) {
+    throw new CliInputError("Pass a search query (1-80 characters) or random: true.");
+  }
+  if (query.length > 80) {
+    throw new CliInputError("query must be at most 80 characters.");
+  }
+  const limit = options.limit ?? 5;
+  if (!Number.isInteger(limit) || limit < 1 || limit > 10) {
+    throw new CliInputError(`limit must be an integer between 1 and 10 (got ${String(options.limit)}).`);
+  }
+  const pick = options.pick ?? (random ? "one" : "list");
+  if (pick !== "list" && pick !== "one") {
+    throw new CliInputError(`pick must be "list" or "one" (got "${String(options.pick)}").`);
+  }
+
+  let saveDir: string | undefined;
+  if (pick === "one") {
+    saveDir = options.saveDir
+      ? resolveUserPath(options.saveDir, "save_dir", context.pathOptions)
+      : path.join(context.outputDir, "sources");
+  } else if (options.saveDir) {
+    resolveUserPath(options.saveDir, "save_dir", context.pathOptions);
+  }
+
+  let candidates;
+  try {
+    candidates = await context.gifProvider.search({
+      ...(query ? { query } : {}),
+      random,
+      limit: pick === "one" && !random ? 1 : limit
+    });
+  } catch (err) {
+    if (err instanceof MissingGifApiKeyError) {
+      throw new CliInputError(err.message, "missing-api-key");
+    }
+    throw err;
+  }
+
+  if (pick === "list") {
+    return {
+      payload: {
+        provider: context.gifProvider.id,
+        query: query || null,
+        random,
+        count: candidates.length,
+        results: candidates
+      }
+    };
+  }
+
+  if (candidates.length === 0) {
+    throw new StikSoundError("remote-unavailable", "No GIF candidates matched the catalog search.");
+  }
+
+  const chosen =
+    random && candidates.length > 1
+      ? candidates[randomInt(0, candidates.length)]!
+      : candidates[0]!;
+
+  const bytes = await context.gifProvider.download(chosen.media_url);
+  if (bytes.byteLength === 0 || bytes.byteLength > LIMITS.MAX_IMAGE_BYTES) {
+    throw new StikSoundError("file-too-large", "Downloaded GIF exceeds size bounds.");
+  }
+  const probe = sniffImageHeader(bytes);
+  const isAnimatedMedia = probe.format === "gif" || (probe.format === "webp" && probe.animated);
+  if (!isAnimatedMedia) {
+    throw new StikSoundError(
+      "unsupported-image",
+      `Catalog returned a non-GIF image (${probe.format}); expected GIF or animated WebP.`
+    );
+  }
+
+  const baseName = sanitizeExportName(chosen.title || query || "meme") || "meme";
+  const ext = probe.format === "webp" ? "webp" : "gif";
+  const savedPath = await publishFile(saveDir!, `${baseName}.${ext}`, bytes);
+
+  return {
+    payload: {
+      query: query || null,
+      random,
+      path: savedPath,
+      title: chosen.title,
+      source_page: chosen.source_page,
+      bytes: bytes.byteLength,
+      attribution: "GIF from Tenor. Show the title and source page to the user."
     }
   };
 }
@@ -754,3 +866,7 @@ export async function runDoctor(context: ServiceContext): Promise<DoctorReport> 
     install_hint: ffmpegInstallHint(process.platform)
   };
 }
+
+export { PACK_AUDIO_MODES, isPackAudioMode, type PackAudioMode, type ResolvedPackAudioMode } from "./pack/pairing";
+export { planPack, type PackPlanPayload, type PlanPackOptions } from "./pack/plan";
+export { createPack, type CreatePackOptions, type PackManifestItem, type PackResultPayload } from "./pack/service";

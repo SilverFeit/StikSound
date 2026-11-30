@@ -128,9 +128,43 @@ Reopens a saved `.stiksound.zip` project and exports it again, optionally changi
 stiksound export ./cat.stiksound.zip --profile video-webm-alpha -o ./cat.webm
 ```
 
+### `stiksound pack <dir> [options]`
+
+Converts a folder of static images (`PNG`, `JPG`, `WebP`), animated `GIF`s, or short clips (`MP4`, `MOV`, `WebM`) into one local sticker pack folder containing exported stickers and a `pack.json` manifest (`schema_version: 1`, `whatsapp_sample_min_stickers: 3`). Optionally packages a `.stikpack.zip` with `--zip`.
+
+> **Static WebP limitation in CLI:** `standard-webp` only accepts static images (`PNG`, `JPG`, `WebP`); animated GIFs or videos require `video-mp4`, `video-webm-alpha`, or `sound-bundle`. Partial failures are recorded in `pack.json` while valid siblings keep exporting (unless `--fail-fast` is passed); `stiksound pack` exits `1` when one or more items fail.
+
+Audio pairing modes (`--audio-mode`):
+- `auto` (default): in `standard-webp`, exports without audio and warns if audio files were skipped; in sound profiles, resolves per folder:
+  - 1 loose audio + visuals -> `shared`
+  - stem matches (exact NFC lowercase stem) -> `match` (plus one remaining loose audio shared onto unmatched visuals)
+  - MP4/MOV/WebM clips with internal audio tracks -> `embedded`
+- `none`: export without audio
+- `shared`: apply one folder audio (or explicit `-a <path>` / `-u <myinstants-url>`) to every visual
+- `match`: require an exact unique stem match (`cat.png` + `cat.mp3`)
+- `embedded`: extract audio from video clips (`.mp4`, `.mov`, `.webm`)
+- `roulette`: assign sounds from the folder deterministically with `--seed <uint32>` (or a random generated seed)
+
+```bash
+# Dry-run inspection before exporting
+stiksound pack ./memes --dry-run
+
+# Sound sticker pack pairing local files by stem / single shared audio + archive
+stiksound pack ./memes --profile video-mp4 --audio-mode auto --zip
+
+# Shared MyInstants audio (downloaded once per run) + save editable .stiksound.zip projects
+stiksound pack ./memes --profile video-mp4 -u "https://www.myinstants.com/en/instant/vine-boom-sound-70972/" --save-projects
+
+# Reproducible random soundtrack across folder audio files
+stiksound pack ./memes --profile video-mp4 --audio-mode roulette --seed 42
+```
+
 ### `stiksound mcp` (optional MCP server)
 
-Starts a local Model Context Protocol (MCP) server over stdio exposing `search_sounds`, `probe_media`, `create_sound_sticker`, `export_project`, and `check_environment`. The MCP SDK is only loaded when this subcommand is invoked.
+Starts a local Model Context Protocol (MCP) server over stdio exposing `search_sounds`, `search_meme_gifs`, `probe_media`, `create_sound_sticker`, `export_project`, `plan_sticker_pack`, `create_sticker_pack`, and `check_environment`. The MCP SDK is only loaded when this subcommand is invoked.
+
+- **GIF-first media workflow:** when no local image is given (and not using text-only `--text`), the server instructs clients to search meme GIFs with `search_meme_gifs` (powered by Tenor v2) instead of AI image generation unless the user explicitly asks to draw or generate artwork.
+- **Bulk pack confirmation gate:** clients call `plan_sticker_pack` (read-only) first, present the resolved pairing and counts, and pass `confirm: true` to `create_sticker_pack` only after user approval.
 
 With a single prompt (for example *"Make a sticker that says 'LITERALMENTE YO' with a vine boom sound"*), an MCP client can call `search_sounds` to find the MyInstants URL and then `create_sound_sticker` with `text` + `myinstants_url` without needing any pre-existing files on disk.
 
@@ -154,9 +188,10 @@ In MCP mode, all file paths must be absolute or start with `~/`.
 | --- | --- |
 | `STIKSOUND_FFMPEG` | Explicit path to `ffmpeg` (implies sibling `ffprobe` unless `STIKSOUND_FFPROBE` is set) |
 | `STIKSOUND_FFPROBE` | Explicit path to `ffprobe` |
+| `STIKSOUND_TENOR_KEY` | Google Tenor v2 API key required by `search_meme_gifs` (optional otherwise; existing tools work without it) |
 
 ## Security and privacy
 
 - All media processing runs locally on your machine.
-- Outbound network access is restricted to `myinstants.com` over HTTPS (`MyInstantsProvider` allowlist, max 2 redirects, 25 MB / 20 s limits), with pre-connection DNS validation rejecting loopback, private, link-local, and reserved IP addresses.
+- Outbound network access is restricted to `myinstants.com` (`MyInstantsProvider`) and pinned Tenor API/CDN hosts (`tenor.googleapis.com`, `media.tenor.com`, `c.tenor.com`, `media1.tenor.com`, max 2 redirects, 20 s limits) over HTTPS, with pre-connection validation rejecting disallowed hosts and loopback/private/link-local/reserved IP addresses.
 - FFmpeg and clipboard utilities are always invoked with argument arrays (`shell: false`), never interpolated into a shell command string.
