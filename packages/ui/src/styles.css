@@ -1196,10 +1196,9 @@ textarea {
   text-align: center;
 }
 
-.stik-library-btn {
-  max-width: 116px;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.stik-library-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 .stik-library-btn.active {

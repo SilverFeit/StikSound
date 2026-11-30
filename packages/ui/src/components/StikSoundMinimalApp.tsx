@@ -1512,11 +1512,13 @@ function inferVideoMimeType(bytes: Uint8Array, name: string): string {
               <button
                 type="button"
                 data-testid="open-library-btn"
-                className={`stik-sidepanel-btn stik-library-btn${libraryOpen ? " active" : ""}`}
+                className={`stik-corner-btn stik-library-btn${libraryOpen ? " active" : ""}`}
+                title={copy.libraryBtn}
+                aria-label={copy.libraryBtn}
                 aria-pressed={libraryOpen}
                 onClick={() => void openLibrary()}
               >
-                {copy.libraryBtn}
+                <span aria-hidden="true">💾</span>
               </button>
             )}
             <button
