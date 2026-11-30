@@ -365,18 +365,17 @@ pub async fn resolve_short_link(
         .map_err(|_| SocialImportError::UrlRejected("Invalid canonical URL".to_string()))?;
 
     for hop in 0..=MAX_SOCIAL_REDIRECTS {
-        let mut resp = client
-            .head(current.as_str())
-            .send()
-            .await
-            .map_err(|e| {
+        let mut resp = match client.head(current.as_str()).send().await {
+            Ok(r) => r,
+            Err(e) => {
                 let msg = e.to_string();
                 if msg.contains("url-rejected") {
-                    SocialImportError::UrlRejected(msg)
-                } else {
-                    SocialImportError::RemoteUnavailable(format!("Redirect probe failed: {msg}"))
+                    return Err(SocialImportError::UrlRejected(msg));
                 }
-            })?;
+                // Transient probe error on an already-allowlisted short link: let yt-dlp resolve it
+                return Ok(initial.clone());
+            }
+        };
 
         // Some CDN edges ignore or reject HEAD on /share/ links; retry with GET (headers only)
         if !resp.status().is_redirection() {
