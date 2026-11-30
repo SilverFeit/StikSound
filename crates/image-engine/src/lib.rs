@@ -1,3 +1,11 @@
+pub mod animated_webp;
+
+pub use animated_webp::{
+    encode_animated_webp_under_500kb, validate_whatsapp_webp, RgbaFrame512Timed,
+    ValidatedWebpInfo, MAX_ANIMATED_WEBP_BYTES, MAX_ANIMATED_WEBP_DURATION_MS,
+    MIN_ANIMATED_WEBP_FRAME_MS,
+};
+
 use std::io::Cursor;
 use std::num::NonZeroU64;
 
@@ -448,9 +456,37 @@ pub fn probe_image(bytes: &[u8]) -> Result<ImageProbeInfo, ImageEngineError> {
 /// Computes a 1:1 square crop anchored at normalized (crop_x, crop_y) in [0.0, 1.0].
 /// Output resolution is determined solely by the input's smaller side, capped at 512x512.
 pub fn compute_square_crop(src_w: u32, src_h: u32, crop_x: f32, crop_y: f32) -> (u32, u32, u32, u32) {
-    let crop_side = src_w.min(src_h).max(1);
-    let raw_out = crop_side.min(STICKER_SIZE_PX);
-    let output_size = if raw_out <= 2 { raw_out } else { raw_out - (raw_out % 2) };
+    compute_square_crop_zoomed(src_w, src_h, crop_x, crop_y, 1.0, false)
+}
+
+/// Computes a 1:1 square crop with optional zoom in `[1.0, 4.0]` and optional exact `512x512` output.
+pub fn compute_square_crop_zoomed(
+    src_w: u32,
+    src_h: u32,
+    crop_x: f32,
+    crop_y: f32,
+    crop_zoom: f32,
+    force_exact_512: bool,
+) -> (u32, u32, u32, u32) {
+    let base_side = src_w.min(src_h).max(1);
+    let zoom = if crop_zoom.is_finite() {
+        crop_zoom.clamp(1.0, 4.0)
+    } else {
+        1.0
+    };
+    let crop_side = if zoom <= 1.0 {
+        base_side
+    } else {
+        let raw = ((base_side as f32 / zoom).round() as u32).max(2);
+        let even = if raw <= 2 { raw } else { raw - (raw % 2) };
+        even.min(base_side)
+    };
+    let output_size = if force_exact_512 {
+        STICKER_SIZE_PX
+    } else {
+        let raw_out = crop_side.min(STICKER_SIZE_PX);
+        if raw_out <= 2 { raw_out } else { raw_out - (raw_out % 2) }
+    };
     let nx = if crop_x.is_finite() { crop_x.clamp(0.0, 1.0) } else { 0.5 };
     let ny = if crop_y.is_finite() { crop_y.clamp(0.0, 1.0) } else { 0.5 };
     let src_x = ((src_w.saturating_sub(crop_side)) as f32 * nx).round() as u32;

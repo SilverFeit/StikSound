@@ -7,6 +7,7 @@ import {
   StikSoundError,
   assertSafeZipEntryPath,
   type AudioProbeInfo,
+  type ExtractedAudioTrack,
   type ImageProbeInfo,
   type MediaEngine,
   type PcmMono48k,
@@ -121,19 +122,21 @@ export class NodeMediaEngine implements CliMediaEngine {
   }
 
   public async renderVideo(request: VideoRenderRequest): Promise<VideoRenderResult> {
-    const audio = await this.renderAudio(request.audioBytes, {
-      start_ms: request.startMs,
-      end_ms: request.endMs,
-      volume: request.volume
-    });
+    const audio = request.audioBytes
+      ? await this.renderAudio(request.audioBytes, {
+          start_ms: request.startMs,
+          end_ms: request.endMs,
+          volume: request.volume
+        })
+      : null;
     return renderStickerVideo(this.binaries, request, audio);
   }
 
-  /** Video stickers: the clip's sound as mono WAV, or silence of the clip's length. */
+  /** Video stickers: the clip's sound as mono WAV, or explicit `{ hasAudio: false }` when silent. */
   public async extractAudioTrack(
     videoBytes: Uint8Array,
-    durationMs: number
-  ): Promise<{ wavBytes: Uint8Array; silent: boolean }> {
+    _durationMs: number
+  ): Promise<ExtractedAudioTrack> {
     try {
       const decoded = await decodeAudio(this.binaries, videoBytes);
       if (decoded.durationMs >= LIMITS.MIN_AUDIO_DURATION_MS) {
@@ -143,7 +146,7 @@ export class NodeMediaEngine implements CliMediaEngine {
           samples: decoded.samples,
           durationMs: decoded.durationMs
         };
-        return { wavBytes: encodeWavBytes(pcm), silent: false };
+        return { hasAudio: true, wavBytes: encodeWavBytes(pcm), silent: false };
       }
     } catch (err) {
       // A clip without a sound track is normal; a missing FFmpeg is not.
@@ -151,14 +154,7 @@ export class NodeMediaEngine implements CliMediaEngine {
         throw err;
       }
     }
-    const ms = Math.max(LIMITS.MIN_AUDIO_DURATION_MS, Math.round(durationMs));
-    const silence: PcmMono48k = {
-      sampleRate: 48000,
-      channels: 1,
-      samples: new Float32Array(Math.round(ms * 48)),
-      durationMs: ms
-    };
-    return { wavBytes: encodeWavBytes(silence), silent: true };
+    return { hasAudio: false, silent: true };
   }
 
   public async zip(entries: ZipEntryInput[]): Promise<Uint8Array> {

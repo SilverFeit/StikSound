@@ -319,6 +319,51 @@ pub fn render_trimmed_pcm_48k(
     })
 }
 
+/// Renders a trimmed, gained, 48 kHz mono PCM clip aligned to `target_duration_ms` with
+/// leading `audio_offset_ms` silence, trailing silence padding if shorter, and a 10 ms
+/// anti-click linear ramp if clamped to `target_duration_ms`.
+pub fn render_synced_pcm_48k(
+    bytes: &[u8],
+    start_ms: u32,
+    end_ms: u32,
+    volume: f32,
+    audio_offset_ms: u32,
+    target_duration_ms: u32,
+) -> Result<PcmMono48k, AudioEngineError> {
+    if target_duration_ms < MIN_TRIM_DURATION_MS || target_duration_ms > DEFAULT_VIDEO_MAX_MS {
+        return Err(AudioEngineError::TrimOutOfRange(format!(
+            "Target video duration {target_duration_ms}ms outside {MIN_TRIM_DURATION_MS}..{DEFAULT_VIDEO_MAX_MS}ms"
+        )));
+    }
+    let trimmed = render_trimmed_pcm_48k(bytes, start_ms, end_ms, volume, DEFAULT_VIDEO_MAX_MS)?;
+    let target_samples = ((u64::from(target_duration_ms) * u64::from(TARGET_SAMPLE_RATE)) / 1000) as usize;
+    let offset_samples = (((u64::from(audio_offset_ms) * u64::from(TARGET_SAMPLE_RATE)) / 1000) as usize)
+        .min(target_samples);
+
+    let mut out = vec![0.0f32; target_samples];
+    let available = target_samples.saturating_sub(offset_samples);
+    let copy_len = trimmed.samples.len().min(available);
+    if copy_len > 0 {
+        out[offset_samples..offset_samples + copy_len].copy_from_slice(&trimmed.samples[..copy_len]);
+        // Apply 10ms anti-click ramp-out if truncated before audio end
+        if trimmed.samples.len() > available {
+            let fade_samples = 480usize.min(copy_len);
+            let fade_start = offset_samples + copy_len - fade_samples;
+            for i in 0..fade_samples {
+                let factor = 1.0 - (i as f32 / fade_samples as f32);
+                out[fade_start + i] *= factor;
+            }
+        }
+    }
+
+    Ok(PcmMono48k {
+        sample_rate: TARGET_SAMPLE_RATE,
+        channels: 1,
+        samples: out,
+        duration_ms: target_duration_ms,
+    })
+}
+
 /// Encodes mono 48 kHz float samples to a standard PCM 16-bit WAV container.
 pub fn encode_wav_pcm16(pcm: &PcmMono48k) -> Vec<u8> {
     let data_bytes = (pcm.samples.len() * 2) as u32;
@@ -396,5 +441,23 @@ mod tests {
         let wav = make_sine_wav(12_000, 48000);
         let err = render_trimmed_pcm_48k(&wav, 0, 11_000, 1.0, DEFAULT_VIDEO_MAX_MS).unwrap_err();
         assert!(matches!(err, AudioEngineError::TrimOutOfRange(_)));
+    }
+
+    #[test]
+    fn syncs_audio_with_offset_padding_and_clamping() {
+        let wav = make_sine_wav(2_000, 48000);
+        // Offset 500ms into a 4000ms target video -> first 24,000 samples are 0, total 192,000
+        let padded = render_synced_pcm_48k(&wav, 0, 2_000, 1.0, 500, 4_000).unwrap();
+        assert_eq!(padded.duration_ms, 4_000);
+        assert_eq!(padded.samples.len(), 48_000 * 4);
+        assert_eq!(padded.samples[0], 0.0);
+        assert_eq!(padded.samples[23_999], 0.0);
+        assert!(padded.samples[24_010].abs() > 0.01);
+        assert_eq!(padded.samples[padded.samples.len() - 1], 0.0);
+
+        // Truncated with anti-click fade when audio exceeds target
+        let clamped = render_synced_pcm_48k(&wav, 0, 2_000, 1.0, 0, 1_000).unwrap();
+        assert_eq!(clamped.samples.len(), 48_000);
+        assert!(clamped.samples[clamped.samples.len() - 1].abs() < 0.01);
     }
 }

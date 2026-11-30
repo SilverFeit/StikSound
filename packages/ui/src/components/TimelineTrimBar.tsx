@@ -19,12 +19,22 @@ export interface TimelineTrimBarProps {
   onChangeRange: (startMs: number, endMs: number) => void;
   onChangeMaxWindowMs?: (maxMs: 5000 | 10000) => void;
   onTogglePlay: () => void;
+  recording?: {
+    active: boolean;
+    starting: boolean;
+    elapsedMs: number;
+    maxMs: number;
+  };
+  onStartRecording?: () => void;
+  onStopRecording?: () => void;
   labels: {
     placeholder: string;
     pickBtn: string;
     play: string;
     stop: string;
     maxDurationAria?: string;
+    recordBtn?: string;
+    stopRecordBtn?: string;
   };
 }
 
@@ -49,10 +59,14 @@ export const TimelineTrimBar: React.FC<TimelineTrimBarProps> = ({
   onChangeRange,
   onChangeMaxWindowMs,
   onTogglePlay,
+  recording,
+  onStartRecording,
+  onStopRecording,
   labels
 }) => {
   const fileRef = useRef<HTMLInputElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
+  const inputsLocked = isBusy || Boolean(recording?.active || recording?.starting);
 
   const selectedMs = Math.max(0, endMs - startMs);
   const fullWindowMs = Math.min(maxWindowMs, durationMs);
@@ -143,10 +157,10 @@ export const TimelineTrimBar: React.FC<TimelineTrimBarProps> = ({
 
       {!hasAudio ? (
         <form
-          className="stik-audio-empty-form"
+          className={`stik-audio-empty-form${recording ? " stik-has-record" : ""}`}
           onSubmit={(e) => {
             e.preventDefault();
-            if (urlInput.trim()) onSubmitUrl(urlInput.trim());
+            if (!inputsLocked && urlInput.trim()) onSubmitUrl(urlInput.trim());
           }}
         >
           {showUrlInput && (
@@ -155,10 +169,11 @@ export const TimelineTrimBar: React.FC<TimelineTrimBarProps> = ({
               data-testid="myinstants-url-input"
               className="stik-url-input"
               value={urlInput}
-              disabled={isBusy}
+              disabled={inputsLocked}
               placeholder={labels.placeholder}
               onChange={(e) => onUrlInputChange(e.target.value)}
               onPaste={(e) => {
+                if (inputsLocked) return;
                 const text = e.clipboardData.getData("text/plain").trim();
                 if (/^https?:\/\//i.test(text)) {
                   e.preventDefault();
@@ -172,11 +187,33 @@ export const TimelineTrimBar: React.FC<TimelineTrimBarProps> = ({
             type="button"
             data-testid="audio-pick-btn"
             className={`stik-pill-btn${showUrlInput ? "" : " stik-pill-wide"}`}
-            disabled={isBusy}
+            disabled={inputsLocked}
             onClick={() => fileRef.current?.click()}
           >
             {labels.pickBtn}
           </button>
+          {recording &&
+            (recording.active ? (
+              <button
+                type="button"
+                data-testid="record-stop-btn"
+                className="stik-pill-btn stik-record-btn stik-recording"
+                aria-label={labels.stopRecordBtn ?? "Stop recording"}
+                onClick={onStopRecording}
+              >
+                ■ {formatSec(recording.elapsedMs)} / {formatSec(recording.maxMs)}
+              </button>
+            ) : (
+              <button
+                type="button"
+                data-testid="record-btn"
+                className="stik-pill-btn stik-record-btn"
+                disabled={inputsLocked}
+                onClick={onStartRecording}
+              >
+                {labels.recordBtn ?? "🎙 Record"}
+              </button>
+            ))}
           {renderDurationSwitch()}
         </form>
       ) : (

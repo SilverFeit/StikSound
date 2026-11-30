@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   ERROR_CATALOG,
+  LIMITS,
   ProjectController,
   SUPPORTED_LOCALES,
   StikSoundError,
@@ -345,5 +346,217 @@ describe("packages/core domain and use cases", () => {
     let proj = createProject("AnimGif");
     proj = await ctrl.importSticker(proj, new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61]), "anim.gif");
     await expect(ctrl.exportProject(proj, "standard-webp")).rejects.toThrowError(/animated-webp-unsupported/);
+  });
+
+  it("supports StikSound 2.0 crop zoom, exact 512 mode, silent videos without artificial audio (Scenario B), and animated-webp export", async () => {
+    // Crop zoom + forceExact512 parity
+    expect(computeSquareCrop(1080, 1920, 0.5, 0.5, 2.0, true)).toEqual({
+      srcX: 270,
+      srcY: 690,
+      cropSide: 540,
+      outputSize: 512
+    });
+    expect(computeSquareCrop(360, 640, 0.5, 0.5, 1.0, true)).toEqual({
+      srcX: 0,
+      srcY: 140,
+      cropSide: 360,
+      outputSize: 512
+    });
+
+    // Scenario B: silent video imports with zero synthetic AudioAsset
+    const silentEngine = makeFakeEngine({
+      async probeImage() {
+        return {
+          format: "mp4",
+          width: 1080,
+          height: 1920,
+          has_alpha: false,
+          animated: true,
+          frame_count: 90,
+          duration_ms: 6_000
+        };
+      },
+      async extractAudioTrack() {
+        return { hasAudio: false, silent: true };
+      },
+      async encodeAnimatedWebp() {
+        return new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x10, 0, 0, 0, 0x57, 0x45, 0x42, 0x50]);
+      }
+    });
+    const ctrl = new ProjectController(silentEngine);
+    let proj = createProject("SilentReel");
+    proj = await ctrl.importSticker(proj, new Uint8Array([0, 0, 0, 0x18, 0x66, 0x74, 0x79, 0x70]), "reel.mp4");
+    expect(proj.manifest.audios).toHaveLength(0);
+    expect(proj.manifest.associations).toHaveLength(0);
+    expect(proj.manifest.stickers[0]!.audio_mode).toBe("none");
+    expect(proj.manifest.stickers[0]!.has_original_audio).toBe(false);
+
+    // Export animated-webp and silent video-mp4 succeed; sound-bundle requires audio
+    const animWebp = await ctrl.exportProject(proj, "animated-webp", 5_000);
+    expect(animWebp.profile).toBe("animated-webp");
+    expect(animWebp.fileName).toBe("silentreel-animated.webp");
+
+    const silentMp4 = await ctrl.exportProject(proj, "video-mp4", 5_000);
+    expect(silentMp4.profile).toBe("video-mp4");
+    expect(silentMp4.durationMs).toBe(5_000);
+
+    await expect(ctrl.exportProject(proj, "sound-bundle")).rejects.toThrowError(/unsupported-audio/);
+
+    // Commit animated WebP without retaining source mp4 & verify .stiksound.zip round-trip
+    const webpEngine = makeFakeEngine({
+      async probeImage() {
+        return {
+          format: "webp",
+          width: 512,
+          height: 512,
+          has_alpha: true,
+          animated: true,
+          frame_count: 60,
+          duration_ms: 5_000
+        };
+      }
+    });
+    const webpCtrl = new ProjectController(webpEngine);
+    const committed = await webpCtrl.importCommittedAnimatedSticker(
+      createProject("TikTokAnim"),
+      new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x10, 0, 0, 0, 0x57, 0x45, 0x42, 0x50]),
+      {
+        sourceName: "tiktok_123.webp",
+        durationMs: 5_000,
+        audioMode: "none",
+        hasOriginalAudio: false,
+        socialSource: { platform: "tiktok", video_id: "123" }
+      }
+    );
+    expect(committed.manifest.schema_version).toBe("2.0");
+    const saved = await webpCtrl.saveProject(committed);
+    const reopened = await webpCtrl.openProject(saved);
+    expect(reopened.manifest.stickers[0]!.format).toBe("webp");
+    expect(reopened.manifest.stickers[0]!.animated).toBe(true);
+    expect(reopened.manifest.stickers[0]!.social_source?.platform).toBe("tiktok");
+  });
+
+  it("enforces distinct 180s source video cap and 10s sticker clip span across LIMITS, schema, and ProjectController", async () => {
+    expect(LIMITS.MAX_SOURCE_VIDEO_DURATION_MS).toBe(180_000);
+    expect(LIMITS.MAX_STICKER_CLIP_MS).toBe(10_000);
+
+    const makeBase20Manifest = (editOverrides: Record<string, unknown>, stickerOverrides?: Record<string, unknown>) => ({
+      schema_version: "2.0",
+      project: {
+        id: "prj_v2_limits",
+        name: "LimitsTest",
+        created_at: "2026-11-29T00:00:00.000Z",
+        updated_at: "2026-11-29T00:00:00.000Z"
+      },
+      stickers: [
+        {
+          id: "stk_0001",
+          file: "assets/stk_0001.mp4",
+          source_name: "reel.mp4",
+          format: "mp4",
+          width: 1080,
+          height: 1920,
+          has_alpha: false,
+          animated: true,
+          duration_ms: 180_000,
+          audio_mode: "none",
+          has_original_audio: false,
+          social_source: { platform: "instagram", video_id: "abc123" },
+          edit: {
+            fit: "contain",
+            offset_x: 0,
+            offset_y: 0,
+            scale: 1,
+            stroke: null,
+            crop_x: 0.5,
+            crop_y: 0.5,
+            crop_zoom: 1.5,
+            ...editOverrides
+          },
+          ...stickerOverrides
+        }
+      ],
+      audios: [],
+      associations: [],
+      active_association_id: null,
+      export: { profile: "animated-webp", target: "whatsapp" }
+    });
+
+    // Valid 10s window at the very end of a 180s source video passes
+    expect(() =>
+      validateProjectManifest(makeBase20Manifest({ video_start_ms: 170_000, video_end_ms: 180_000 }))
+    ).not.toThrow();
+
+    // Window exceeding 10s sticker clip cap (e.g. 15s or 180s) must be rejected by schema
+    expect(() =>
+      validateProjectManifest(makeBase20Manifest({ video_start_ms: 0, video_end_ms: 15_000 }))
+    ).toThrowError(/package-invalid/);
+    expect(() =>
+      validateProjectManifest(makeBase20Manifest({ video_start_ms: 0, video_end_ms: 180_000 }))
+    ).toThrowError(/package-invalid/);
+
+    // Window shorter than MIN_TRIM_DURATION_MS (100ms) must be rejected
+    expect(() =>
+      validateProjectManifest(makeBase20Manifest({ video_start_ms: 1_000, video_end_ms: 1_050 }))
+    ).toThrowError(/package-invalid/);
+
+    // Exceeding 180s source cap or invalid crop_zoom / social_source / audio_mode must be rejected
+    expect(() =>
+      validateProjectManifest(makeBase20Manifest({ video_start_ms: 175_000, video_end_ms: 185_000 }))
+    ).toThrowError(/package-invalid/);
+    expect(() => validateProjectManifest(makeBase20Manifest({ crop_zoom: 4.5 }))).toThrowError(/package-invalid/);
+    expect(() => validateProjectManifest(makeBase20Manifest({ crop_zoom: 0.5 }))).toThrowError(/package-invalid/);
+    expect(() =>
+      validateProjectManifest(makeBase20Manifest({}, { audio_mode: "invalid-mode" }))
+    ).toThrowError(/package-invalid/);
+    expect(() =>
+      validateProjectManifest(makeBase20Manifest({}, { social_source: { platform: "youtube" } }))
+    ).toThrowError(/package-invalid/);
+
+    // ProjectController rejects > 180s source video and clamps setVideoWindow span to <= 10s
+    const overlongEngine = makeFakeEngine({
+      async probeImage() {
+        return {
+          format: "mp4",
+          width: 720,
+          height: 1280,
+          has_alpha: false,
+          animated: true,
+          frame_count: 5500,
+          duration_ms: 181_000
+        };
+      }
+    });
+    const overlongCtrl = new ProjectController(overlongEngine);
+    await expect(
+      overlongCtrl.importSticker(createProject("TooLong"), new Uint8Array([0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70]), "long.mp4")
+    ).rejects.toThrowError(/file-too-large/);
+
+    const validLongEngine = makeFakeEngine({
+      async probeImage() {
+        return {
+          format: "mp4",
+          width: 720,
+          height: 1280,
+          has_alpha: false,
+          animated: true,
+          frame_count: 3600,
+          duration_ms: 120_000
+        };
+      },
+      async extractAudioTrack() {
+        return { hasAudio: false, silent: true };
+      }
+    });
+    const ctrl = new ProjectController(validLongEngine);
+    let proj = await ctrl.importSticker(
+      createProject("LongClip"),
+      new Uint8Array([0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70]),
+      "clip.mp4"
+    );
+    proj = ctrl.setVideoWindow(proj, 30_000, 90_000);
+    expect(proj.manifest.stickers[0]!.edit.video_start_ms).toBe(30_000);
+    expect(proj.manifest.stickers[0]!.edit.video_end_ms).toBe(40_000);
+    expect(() => validateProjectManifest(proj.manifest)).not.toThrow();
   });
 });

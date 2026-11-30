@@ -1,0 +1,33 @@
+{
+  "id": "7170520270497680683",
+  "extractor_key": "TikTok",
+  "webpage_url": "https://www.tiktok.com/@sampleuser/video/7170520270497680683",
+  "title": "Sample public TikTok clip",
+  "uploader": "sampleuser",
+  "creator": "Sample User",
+  "duration": 7.2,
+  "width": 576,
+  "height": 1024,
+  "fps": 30.0,
+  "vcodec": "h264",
+  "acodec": "aac",
+  "formats": [
+    {
+      "format_id": "bytevc2_1080p",
+      "ext": "mp4",
+      "width": 1080,
+      "height": 1920,
+      "vcodec": "bytevc2",
+      "acodec": "aac",
+      "format_note": "UNPLAYABLE"
+    },
+    {
+      "format_id": "h264_540p",
+      "ext": "mp4",
+      "width": 576,
+      "height": 1024,
+      "vcodec": "h264",
+      "acodec": "aac"
+    }
+  ]
+}

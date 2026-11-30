@@ -7,11 +7,20 @@ export type StikSoundErrorCode =
   | "encode-failed"
   | "file-too-large"
   | "url-rejected"
+  | "unsupported-social-resource"
+  | "social-auth-required"
+  | "import-cancelled"
+  | "extractor-unavailable"
+  | "ffmpeg-unavailable"
   | "remote-unavailable"
   | "trim-out-of-range"
   | "sticker-too-large"
   | "package-invalid"
-  | "export-unsupported";
+  | "export-unsupported"
+  | "microphone-denied"
+  | "microphone-unavailable"
+  | "camera-denied"
+  | "camera-unavailable";
 
 export type LocaleCode = "es" | "en" | "pt" | "fr" | "de" | "it" | "ru" | "zh" | "ar";
 
@@ -323,40 +332,230 @@ export const ERROR_CATALOG: Record<StikSoundErrorCode, Record<LocaleCode, Locali
   },
   "url-rejected": {
     es: {
-      title: "Enlace rechazado por seguridad: solo se permiten URLs HTTPS de MyInstants.",
-      action: "Copia el enlace directo de myinstants.com e inténtalo de nuevo."
+      title: "Enlace rechazado por seguridad: solo se permiten URLs HTTPS válidas.",
+      action: "Copia un enlace válido de Instagram, TikTok o MyInstants e inténtalo de nuevo."
     },
     en: {
-      title: "URL rejected by security policy: only HTTPS MyInstants links are allowed.",
-      action: "Copy a valid myinstants.com link and try again."
+      title: "URL rejected by security policy: only valid HTTPS links are allowed.",
+      action: "Copy a valid Instagram, TikTok, or MyInstants link and try again."
     },
     pt: {
-      title: "Link rejeitado por segurança: apenas URLs HTTPS do MyInstants são permitidos.",
-      action: "Copie um link válido de myinstants.com e tente novamente."
+      title: "Link rejeitado por segurança: apenas URLs HTTPS válidos são permitidos.",
+      action: "Copie um link válido do Instagram, TikTok ou MyInstants e tente novamente."
     },
     fr: {
-      title: "URL rejetée par sécurité : seuls les liens HTTPS MyInstants sont autorisés.",
-      action: "Copiez un lien myinstants.com valide et réessayez."
+      title: "URL rejetée par sécurité : seuls les liens HTTPS valides sont autorisés.",
+      action: "Copiez un lien Instagram, TikTok ou MyInstants valide et réessayez."
     },
     de: {
-      title: "URL aus Sicherheitsgründen abgelehnt: Nur HTTPS-Links von MyInstants sind erlaubt.",
-      action: "Kopiere einen gültigen myinstants.com-Link und versuche es erneut."
+      title: "URL aus Sicherheitsgründen abgelehnt: Nur gültige HTTPS-Links sind erlaubt.",
+      action: "Kopiere einen gültigen Instagram-, TikTok- oder MyInstants-Link und versuche es erneut."
     },
     it: {
-      title: "URL rifiutato per sicurezza: sono consentiti solo link HTTPS di MyInstants.",
-      action: "Copia un link myinstants.com valido e riprova."
+      title: "URL rifiutato per sicurezza: sono consentiti solo link HTTPS validi.",
+      action: "Copia un link Instagram, TikTok o MyInstants valido e riprova."
     },
     ru: {
-      title: "Ссылка отклонена политикой безопасности: разрешены только HTTPS-ссылки MyInstants.",
-      action: "Скопируйте корректную ссылку myinstants.com и повторите попытку."
+      title: "Ссылка отклонена политикой безопасности: разрешены только корректные HTTPS-ссылки.",
+      action: "Скопируйте корректную ссылку Instagram, TikTok или MyInstants и повторите попытку."
     },
     zh: {
-      title: "出于安全策略已拒绝该链接：仅允许 MyInstants 的 HTTPS 链接。",
-      action: "请复制有效的 myinstants.com 链接后重试。"
+      title: "出于安全策略已拒绝该链接：仅允许有效的 HTTPS 链接。",
+      action: "请复制有效的 Instagram、TikTok 或 MyInstants 链接后重试。"
     },
     ar: {
-      title: "تم رفض الرابط لأسباب أمنية: يُسمح فقط بروابط HTTPS من MyInstants.",
-      action: "انسخ رابط myinstants.com صالحًا وحاول مرة أخرى."
+      title: "تم رفض الرابط لأسباب أمنية: يُسمح فقط بروابط HTTPS صالحة.",
+      action: "انسخ رابط Instagram أو TikTok أو MyInstants صالحًا وحاول مرة أخرى."
+    }
+  },
+  "unsupported-social-resource": {
+    es: {
+      title: "Este tipo de enlace de Instagram o TikTok no contiene un video público compatible (ej. historias, fotos o transmisiones en vivo).",
+      action: "Pega un enlace de Reel/video público o importa el archivo de video desde tu dispositivo."
+    },
+    en: {
+      title: "This Instagram or TikTok link is not a supported public video (e.g. stories, photo slideshows, or live streams).",
+      action: "Paste a public Reel or video link, or import a local video file from your device."
+    },
+    pt: {
+      title: "Este link do Instagram ou TikTok não é um vídeo público compatível (ex.: stories, fotos ou lives).",
+      action: "Cole um link público de Reel/vídeo ou importe um arquivo de vídeo local."
+    },
+    fr: {
+      title: "Ce lien Instagram ou TikTok ne correspond pas à une vidéo publique prise en charge (stories, photos ou directs).",
+      action: "Collez un lien public de Reel/vidéo ou importez un fichier vidéo local."
+    },
+    de: {
+      title: "Dieser Instagram- oder TikTok-Link ist kein unterstütztes öffentliches Video (z. B. Stories, Fotobeiträge oder Livestreams).",
+      action: "Füge einen öffentlichen Reel-/Videolink ein oder importiere eine lokale Videodatei."
+    },
+    it: {
+      title: "Questo link Instagram o TikTok non è un video pubblico supportato (es. storie, foto o dirette).",
+      action: "Incolla un link pubblico di Reel/video o importa un file video locale."
+    },
+    ru: {
+      title: "Эта ссылка Instagram или TikTok не является поддерживаемым публичным видео (истории, фото или эфиры).",
+      action: "Вставьте публичную ссылку на Reel/видео или импортируйте локальный видеофайл."
+    },
+    zh: {
+      title: "此 Instagram 或 TikTok 链接不是受支持的公开视频（如快拍、图片轮播或直播）。",
+      action: "请粘贴公开的 Reel/视频链接，或从设备导入本地视频文件。"
+    },
+    ar: {
+      title: "رابط Instagram أو TikTok هذا ليس فيديو عامًا مدعومًا (مثل القصص أو الصور أو البث المباشر).",
+      action: "الصق رابط فيديو/Reel عام أو استورد ملف فيديو محلي من جهازك."
+    }
+  },
+  "social-auth-required": {
+    es: {
+      title: "Este video es privado, tiene restricción de edad o la plataforma pidió iniciar sesión.",
+      action: "StikSound no captura tus contraseñas ni cookies. Descarga el video tú mismo e impórtalo con «Video local»."
+    },
+    en: {
+      title: "This video is private, age-restricted, or requires platform sign-in.",
+      action: "StikSound does not extract browser cookies or bypass login walls. Import a local video file instead."
+    },
+    pt: {
+      title: "Este vídeo é privado, restrito por idade ou exige login na plataforma.",
+      action: "O StikSound não coleta cookies nem ignora login. Importe o vídeo usando «Vídeo local»."
+    },
+    fr: {
+      title: "Cette vidéo est privée, soumise à une limite d'âge ou nécessite une connexion.",
+      action: "StikSound ne contourne pas l'authentification. Importez un fichier vidéo local à la place."
+    },
+    de: {
+      title: "Dieses Video ist privat, altersbeschränkt oder erfordert eine Anmeldung.",
+      action: "StikSound umgeht keine Anmeldesperren und liest keine Browser-Cookies aus. Importiere stattdessen eine lokale Videodatei."
+    },
+    it: {
+      title: "Questo video è privato, con limiti d'età o richiede l'accesso alla piattaforma.",
+      action: "StikSound non legge cookie del browser né aggira il login. Importa un file video locale."
+    },
+    ru: {
+      title: "Это видео приватное, имеет возрастные ограничения или требует входа в аккаунт.",
+      action: "StikSound не извлекает cookie браузера и не обходит авторизацию. Импортируйте локальный видеофайл."
+    },
+    zh: {
+      title: "此视频为私密内容、有年龄限制或需要平台登录。",
+      action: "StikSound 不会提取浏览器 Cookie 或绕过登录限制，请改用本地视频文件导入。"
+    },
+    ar: {
+      title: "هذا الفيديو خاص أو مقيد بالعمر أو يتطلب تسجيل الدخول في المنصة.",
+      action: "لا يستخرج StikSound ملفات تعريف الارتباط ولا يتجاوز تسجيل الدخول. استورد ملف فيديو محلي بدلاً من ذلك."
+    }
+  },
+  "import-cancelled": {
+    es: {
+      title: "Importación cancelada.",
+      action: "Todos los archivos temporales se eliminaron correctamente."
+    },
+    en: {
+      title: "Import cancelled.",
+      action: "All temporary files were cleaned up."
+    },
+    pt: {
+      title: "Importação cancelada.",
+      action: "Todos os arquivos temporários foram removidos."
+    },
+    fr: {
+      title: "Importation annulée.",
+      action: "Tous les fichiers temporaires ont été supprimés."
+    },
+    de: {
+      title: "Import abgebrochen.",
+      action: "Alle temporären Dateien wurden bereinigt."
+    },
+    it: {
+      title: "Importazione annullata.",
+      action: "Tutti i file temporanei sono stati rimossi."
+    },
+    ru: {
+      title: "Импорт отменён.",
+      action: "Все временные файлы очищены."
+    },
+    zh: {
+      title: "已取消导入。",
+      action: "所有临时文件均已清理。"
+    },
+    ar: {
+      title: "تم إلغاء الاستيراد.",
+      action: "تم تنظيف جميع الملفات المؤقتة."
+    }
+  },
+  "extractor-unavailable": {
+    es: {
+      title: "El motor opcional de enlaces sociales (yt-dlp) no está instalado todavía.",
+      action: "Instálalo con un clic desde el cuadro de importación o elige un archivo de video local."
+    },
+    en: {
+      title: "The optional social link engine (yt-dlp) is not installed yet.",
+      action: "Install it with one click from the import dialog or choose a local video file."
+    },
+    pt: {
+      title: "O mecanismo opcional de links sociais (yt-dlp) ainda não está instalado.",
+      action: "Instale com um clique no diálogo de importação ou escolha um vídeo local."
+    },
+    fr: {
+      title: "Le moteur optionnel de liens sociaux (yt-dlp) n'est pas encore installé.",
+      action: "Installez-le en un clic depuis la fenêtre d'import ou choisissez une vidéo locale."
+    },
+    de: {
+      title: "Die optionale Social-Link-Engine (yt-dlp) ist noch nicht installiert.",
+      action: "Installiere sie per Klick im Importdialog oder wähle eine lokale Videodatei."
+    },
+    it: {
+      title: "Il motore opzionale per i link social (yt-dlp) non è ancora installato.",
+      action: "Installalo con un clic dalla finestra di importazione o scegli un video locale."
+    },
+    ru: {
+      title: "Дополнительный модуль загрузки ссылок (yt-dlp) ещё не установлен.",
+      action: "Установите его в окне импорта или выберите локальный видеофайл."
+    },
+    zh: {
+      title: "尚未安装可选的社交链接解析引擎（yt-dlp）。",
+      action: "请在导入弹窗中一键安装，或直接选择本地视频文件。"
+    },
+    ar: {
+      title: "محرك الروابط الاجتماعية الاختياري (yt-dlp) غير مثبّت بعد.",
+      action: "ثبّته بنقرة واحدة من نافذة الاستيراد أو اختر ملف فيديو محلي."
+    }
+  },
+  "ffmpeg-unavailable": {
+    es: {
+      title: "Falta el motor de video (FFmpeg/FFprobe) en este equipo.",
+      action: "Pulsa Instalar arriba para descargarlo automáticamente o instala FFmpeg en tu sistema."
+    },
+    en: {
+      title: "The video engine (FFmpeg/FFprobe) is missing on this machine.",
+      action: "Click Install above to download it automatically, or install FFmpeg on your system."
+    },
+    pt: {
+      title: "O mecanismo de vídeo (FFmpeg/FFprobe) não está instalado neste computador.",
+      action: "Clique em Instalar acima para baixar automaticamente ou instale o FFmpeg no sistema."
+    },
+    fr: {
+      title: "Le moteur vidéo (FFmpeg/FFprobe) est introuvable sur cet ordinateur.",
+      action: "Cliquez sur Installer ci-dessus pour le télécharger automatiquement ou installez FFmpeg."
+    },
+    de: {
+      title: "Die Video-Engine (FFmpeg/FFprobe) fehlt auf diesem Computer.",
+      action: "Klicke oben auf Installieren, um sie automatisch herunterzuladen, oder installiere FFmpeg."
+    },
+    it: {
+      title: "Il motore video (FFmpeg/FFprobe) non è presente su questo computer.",
+      action: "Fai clic su Installa sopra per scaricarlo automaticamente oppure installa FFmpeg sul sistema."
+    },
+    ru: {
+      title: "Видеодвижок (FFmpeg/FFprobe) не найден на этом компьютере.",
+      action: "Нажмите «Установить» выше для автоматической загрузки или установите FFmpeg в систему."
+    },
+    zh: {
+      title: "此设备上缺少视频引擎（FFmpeg/FFprobe）。",
+      action: "请点击上方「安装」自动下载，或在系统中安装 FFmpeg。"
+    },
+    ar: {
+      title: "محرك الفيديو (FFmpeg/FFprobe) غير موجود على هذا الجهاز.",
+      action: "انقر على «تثبيت» أعلاه لتنزيله تلقائيًا، أو ثبّت FFmpeg على نظامك."
     }
   },
   "remote-unavailable": {
@@ -437,40 +636,40 @@ export const ERROR_CATALOG: Record<StikSoundErrorCode, Record<LocaleCode, Locali
   },
   "sticker-too-large": {
     es: {
-      title: "El sticker WebP supera el límite de 100 KB requerido por WhatsApp.",
-      action: "Exporta como video (5 s o 10 s) o usa una imagen más simple."
+      title: "El sticker WebP supera el límite de WhatsApp (100 KB estático / 500 KB y 10 s animado).",
+      action: "Acorta el tramo (ej. 5 s), simplifica o haz zoom, o expórtalo como video."
     },
     en: {
-      title: "The WebP sticker could not fit under WhatsApp's 100 KB limit.",
-      action: "Export as a 5s or 10s video or try a simpler image."
+      title: "The WebP sticker exceeds WhatsApp's limit (100 KB static / 500 KB & 10s animated).",
+      action: "Shorten the clip (e.g. 5s), reduce motion/zoom, or export as a video."
     },
     pt: {
-      title: "O sticker WebP excede o limite de 100 KB exigido pelo WhatsApp.",
-      action: "Exporte como vídeo (5 s ou 10 s) ou use uma imagem mais simples."
+      title: "A figurinha WebP excede o limite do WhatsApp (100 KB estática / 500 KB e 10 s animada).",
+      action: "Encurte o trecho (ex.: 5 s), reduza o zoom/movimento ou exporte como vídeo."
     },
     fr: {
-      title: "Le sticker WebP dépasse la limite de 100 Ko requise par WhatsApp.",
-      action: "Exportez en vidéo (5 s ou 10 s) ou essayez une image plus simple."
+      title: "Le sticker WebP dépasse la limite de WhatsApp (100 Ko fixe / 500 Ko et 10 s animé).",
+      action: "Raccourcissez l'extrait (ex. 5 s), réduisez le mouvement/zoom ou exportez en vidéo."
     },
     de: {
-      title: "Der WebP-Sticker überschreitet das 100-KB-Limit von WhatsApp.",
-      action: "Exportiere als 5s- oder 10s-Video oder wähle ein einfacheres Bild."
+      title: "Der WebP-Sticker überschreitet das WhatsApp-Limit (100 KB statisch / 500 KB & 10 s animiert).",
+      action: "Kürze den Ausschnitt (z. B. 5 s), reduziere Bewegung/Zoom oder exportiere als Video."
     },
     it: {
-      title: "Lo sticker WebP supera il limite di 100 KB richiesto da WhatsApp.",
-      action: "Esporta come video (5 s o 10 s) o usa un'immagine più semplice."
+      title: "Lo sticker WebP supera il limite di WhatsApp (100 KB statico / 500 KB e 10 s animato).",
+      action: "Accorcia la clip (es. 5 s), riduci movimento/zoom o esporta come video."
     },
     ru: {
-      title: "Стикер WebP превышает лимит WhatsApp в 100 КБ.",
-      action: "Экспортируйте как видео (5 с или 10 с) или выберите более простое изображение."
+      title: "Стикер WebP превышает лимит WhatsApp (100 КБ статичный / 500 КБ и 10 с анимированный).",
+      action: "Укоротите фрагмент (напр. 5 с), уменьшите масштаб/движение или экспортируйте как видео."
     },
     zh: {
-      title: "WebP 贴纸超过了 WhatsApp 要求的 100 KB 限制。",
-      action: "请导出为 5 秒或 10 秒视频，或使用更简单的图片。"
+      title: "WebP 贴纸超过了 WhatsApp 限制（静态 100 KB / 动态 500 KB 且 10 秒）。",
+      action: "请缩短片段时长（如 5 秒）、减少画面变化/缩放，或导出为视频。"
     },
     ar: {
-      title: "يتجاوز ملصق WebP حد 100 كيلوبايت المطلوب في واتساب.",
-      action: "صدّر كفيديو (5 أو 10 ثوانٍ) أو استخدم صورة أبسط."
+      title: "يتجاوز ملصق WebP حد واتساب (100 ك.ب ثابت / 500 ك.ب و10 ثوانٍ متحرك).",
+      action: "قصّر المدة (مثلاً 5 ثوانٍ) أو قلّل الحركة/التكبير أو صدّر كفيديو."
     }
   },
   "package-invalid": {
@@ -548,6 +747,158 @@ export const ERROR_CATALOG: Record<StikSoundErrorCode, Record<LocaleCode, Locali
       title: "التصدير الأصلي المباشر كملصق واتساب غير مدعوم بعد.",
       action: "ملف MP4 هو فيديو وليس ملصقًا: لصقه أو مشاركته في الدردشة يرسله كفيديو. في بعض حسابات بيتا أندرويد غير الموثقة رسميًا فقط يمكنك تجربة إنشاء ملصق من المعرض، ويحدد واتساب المدة والصوت."
     }
+  },
+  "microphone-denied": {
+    es: {
+      title: "StikSound no tiene permiso para usar el micrófono.",
+      action: "Vuelve a pulsar Grabar y elige Permitir. Si lo denegaste para siempre, actívalo en Ajustes > Apps > StikSound > Permisos > Micrófono."
+    },
+    en: {
+      title: "StikSound is not allowed to use the microphone.",
+      action: "Tap Record again and choose Allow. If you denied it permanently, turn it on in Settings > Apps > StikSound > Permissions > Microphone."
+    },
+    pt: {
+      title: "O StikSound não tem permissão para usar o microfone.",
+      action: "Toque em Gravar novamente e escolha Permitir. Se negou permanentemente, ative em Configurações > Apps > StikSound > Permissões > Microfone."
+    },
+    fr: {
+      title: "StikSound n'est pas autorisé à utiliser le microphone.",
+      action: "Appuyez à nouveau sur Enregistrer et choisissez Autoriser. Si l'accès est bloqué, activez-le dans Réglages > Applications > StikSound > Autorisations > Microphone."
+    },
+    de: {
+      title: "StikSound darf das Mikrofon nicht verwenden.",
+      action: "Tippe erneut auf Aufnehmen und wähle Zulassen. Falls dauerhaft abgelehnt, aktiviere es unter Einstellungen > Apps > StikSound > Berechtigungen > Mikrofon."
+    },
+    it: {
+      title: "StikSound non ha il permesso di usare il microfono.",
+      action: "Tocca di nuovo Registra e scegli Consenti. Se lo hai negato in modo permanente, attivalo in Impostazioni > App > StikSound > Autorizzazioni > Microfono."
+    },
+    ru: {
+      title: "У StikSound нет разрешения на использование микрофона.",
+      action: "Нажмите «Запись» ещё раз и выберите «Разрешить». Если доступ запрещён навсегда, включите его в Настройки > Приложения > StikSound > Разрешения > Микрофон."
+    },
+    zh: {
+      title: "StikSound 没有使用麦克风的权限。",
+      action: "请再次点击“录音”并选择“允许”。若已永久拒绝，请在“设置 > 应用 > StikSound > 权限 > 麦克风”中开启。"
+    },
+    ar: {
+      title: "لا يملك StikSound إذنًا لاستخدام الميكروفون.",
+      action: "اضغط على تسجيل مرة أخرى واختر السماح. إذا رفضته بشكل دائم، ففعّله من الإعدادات > التطبيقات > StikSound > الأذونات > الميكروفون."
+    }
+  },
+  "microphone-unavailable": {
+    es: {
+      title: "No se pudo grabar con el micrófono.",
+      action: "Comprueba que ninguna otra app lo esté usando e inténtalo de nuevo, o elige un archivo de audio."
+    },
+    en: {
+      title: "Could not record from the microphone.",
+      action: "Make sure no other app is using it and try again, or pick an audio file."
+    },
+    pt: {
+      title: "Não foi possível gravar com o microfone.",
+      action: "Verifique se nenhum outro app está usando o microfone e tente novamente, ou escolha um arquivo de áudio."
+    },
+    fr: {
+      title: "Impossible d'enregistrer avec le microphone.",
+      action: "Vérifiez qu'aucune autre application ne l'utilise et réessayez, ou choisissez un fichier audio."
+    },
+    de: {
+      title: "Aufnahme über das Mikrofon fehlgeschlagen.",
+      action: "Stelle sicher, dass keine andere App das Mikrofon nutzt, und versuche es erneut oder wähle eine Audiodatei."
+    },
+    it: {
+      title: "Impossibile registrare dal microfono.",
+      action: "Assicurati che nessun'altra app lo stia usando e riprova, oppure scegli un file audio."
+    },
+    ru: {
+      title: "Не удалось записать звук с микрофона.",
+      action: "Убедитесь, что микрофон не занят другим приложением, и повторите попытку или выберите аудиофайл."
+    },
+    zh: {
+      title: "无法通过麦克风录音。",
+      action: "请确认没有其他应用正在占用麦克风后重试，或直接选择音频文件。"
+    },
+    ar: {
+      title: "تعذر التسجيل من الميكروفون.",
+      action: "تأكد من عدم استخدامه بواسطة تطبيق آخر وحاول مجددًا، أو اختر ملفًا صوتيًا."
+    }
+  },
+  "camera-denied": {
+    es: {
+      title: "StikSound no tiene permiso para usar la cámara.",
+      action: "Permite el acceso a la cámara en tu navegador o usa la cámara nativa / archivo local."
+    },
+    en: {
+      title: "StikSound is not allowed to use the camera.",
+      action: "Allow camera access in your browser settings, or use your device camera / local file."
+    },
+    pt: {
+      title: "O StikSound não tem permissão para usar a câmera.",
+      action: "Permita o acesso à câmera nas configurações do navegador ou use a câmera do dispositivo / arquivo local."
+    },
+    fr: {
+      title: "StikSound n'est pas autorisé à utiliser la caméra.",
+      action: "Autorisez l'accès à la caméra dans votre navigateur ou utilisez l'appareil photo / un fichier local."
+    },
+    de: {
+      title: "StikSound darf die Kamera nicht verwenden.",
+      action: "Erlaube den Kamerazugriff in den Browsereinstellungen oder nutze die Gerätekamera / eine lokale Datei."
+    },
+    it: {
+      title: "StikSound non ha il permesso di usare la fotocamera.",
+      action: "Consenti l'accesso alla fotocamera nel browser oppure usa la fotocamera del dispositivo / un file locale."
+    },
+    ru: {
+      title: "У StikSound нет разрешения на использование камеры.",
+      action: "Разрешите доступ к камере в настройках браузера или используйте камеру устройства / локальный файл."
+    },
+    zh: {
+      title: "StikSound 没有使用相机的权限。",
+      action: "请在浏览器设置中允许相机权限，或使用设备相机 / 本地文件。"
+    },
+    ar: {
+      title: "لا يملك StikSound إذنًا لاستخدام الكاميرا.",
+      action: "اسمح بالوصول إلى الكاميرا في إعدادات المتصفح، أو استخدم كاميرا الجهاز / ملفًا محليًا."
+    }
+  },
+  "camera-unavailable": {
+    es: {
+      title: "No se pudo abrir la cámara.",
+      action: "Comprueba que ninguna otra app la esté usando o usa el botón de cámara nativa / archivo local."
+    },
+    en: {
+      title: "Could not open the camera.",
+      action: "Make sure no other app is using it, or use the native camera / local file button."
+    },
+    pt: {
+      title: "Não foi possível abrir a câmera.",
+      action: "Verifique se nenhum outro app está usando a câmera ou use a câmera nativa / arquivo local."
+    },
+    fr: {
+      title: "Impossible d'ouvrir la caméra.",
+      action: "Vérifiez qu'aucune autre application ne l'utilise ou utilisez la caméra native / un fichier local."
+    },
+    de: {
+      title: "Die Kamera konnte nicht geöffnet werden.",
+      action: "Stelle sicher, dass keine andere App sie nutzt, oder verwende die native Kamera / eine lokale Datei."
+    },
+    it: {
+      title: "Impossibile aprire la fotocamera.",
+      action: "Assicurati che nessun'altra app la stia usando oppure usa la fotocamera nativa / un file locale."
+    },
+    ru: {
+      title: "Не удалось открыть камеру.",
+      action: "Убедитесь, что камера не занята другим приложением, или используйте системную камеру / локальный файл."
+    },
+    zh: {
+      title: "无法打开相机。",
+      action: "请确认没有其他应用正在占用相机，或改用系统相机 / 本地文件。"
+    },
+    ar: {
+      title: "تعذر فتح الكاميرا.",
+      action: "تأكد من عدم استخدامها بواسطة تطبيق آخر، أو استخدم كاميرا الجهاز / ملفًا محليًا."
+    }
   }
 };
 
@@ -570,6 +921,11 @@ export class StikSoundError extends Error {
 export function formatError(err: unknown, locale: LocaleCode): LocalizedErrorCopy & { code: StikSoundErrorCode } {
   if (err instanceof StikSoundError) {
     return { code: err.code, ...err.getLocalized(locale) };
+  }
+  const rawMessage = typeof err === "string" ? err : err instanceof Error ? err.message : "";
+  const prefix = rawMessage.split(":", 1)[0]?.trim() as StikSoundErrorCode | undefined;
+  if (prefix && prefix in ERROR_CATALOG) {
+    return { code: prefix, ...ERROR_CATALOG[prefix][locale] };
   }
   return {
     code: "encode-failed",

@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "StikSound",
-  "version": "1.2.0",
+  "version": "2.0.0-beta.1",
   "identifier": "app.stiksound.desktop",
   "build": {
     "beforeBuildCommand": "npm run build",
@@ -11,16 +11,16 @@
     "windows": [
       {
         "title": "StikSound",
-        "width": 440,
-        "height": 540,
+        "width": 500,
+        "height": 740,
         "center": true,
         "resizable": true,
-        "minWidth": 360,
-        "minHeight": 460
+        "minWidth": 400,
+        "minHeight": 580
       }
     ],
     "security": {
-      "csp": "default-src 'self' blob: data:; img-src 'self' blob: data:; media-src 'self' blob: data:; connect-src https://www.myinstants.com https://myinstants.com https://api.github.com; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+      "csp": "default-src 'self' blob: data:; img-src 'self' blob: data: stiksound-job: http://stiksound-job.localhost https://stiksound-job.localhost; media-src 'self' blob: data: stiksound-job: http://stiksound-job.localhost https://stiksound-job.localhost; connect-src 'self' ipc: http://ipc.localhost https://ipc.localhost https://www.myinstants.com https://myinstants.com https://api.github.com; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
     }
   },
   "bundle": {

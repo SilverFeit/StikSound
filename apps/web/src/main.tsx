@@ -1,8 +1,15 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { detectLocale, type ExportArtifact, type LocaleCode } from "@stiksound/core";
-import { WebMediaEngine } from "@stiksound/media-web";
 import {
+  captureCameraPhotoPng,
+  openCameraStream,
+  startCameraVideoRecording,
+  startMicrophoneRecording,
+  WebMediaEngine
+} from "@stiksound/media-web";
+import {
+  createIndexedDbLibraryStore,
   StikSoundMinimalApp,
   type ShareOutcome,
   type ShellBridge,
@@ -87,7 +94,16 @@ const shell: ShellBridge = {
   },
   async saveProjectZip(zipBytes, suggestedName) {
     await saveFile(new File([zipBytes.slice().buffer], suggestedName, { type: "application/zip" }));
-  }
+  },
+  async startAudioRecording() {
+    return startMicrophoneRecording();
+  },
+  camera: {
+    openStream: openCameraStream,
+    startRecording: startCameraVideoRecording,
+    capturePhoto: captureCameraPhotoPng
+  },
+  library: createIndexedDbLibraryStore()
 };
 
 const webLabels: Record<LocaleCode, Partial<UiLabels>> = {

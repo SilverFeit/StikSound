@@ -34,7 +34,7 @@ export type StickerMotion = "still" | "gif" | "clip";
 export interface VideoArgsInput {
   motion: StickerMotion;
   stickerPath: string;
-  audioPath: string;
+  audioPath: string | null;
   outputPath: string;
   sourceWidth: number;
   sourceHeight: number;
@@ -120,14 +120,24 @@ export function buildVideoArgs(input: VideoArgsInput): string[] {
     ];
   }
 
+  const audioInput = input.audioPath ? ["-i", input.audioPath] : [];
+  const audioMap = input.audioPath ? ["-map", "1:a:0"] : ["-an"];
+  const filteredCodecArgs = input.audioPath
+    ? codecArgs
+    : codecArgs.filter((arg, idx, arr) => {
+        if (["-c:a", "-b:a", "-ar", "-ac", "-strict"].includes(arg)) return false;
+        if (idx > 0 && ["-c:a", "-b:a", "-ar", "-ac", "-strict"].includes(arr[idx - 1]!)) return false;
+        return true;
+      });
+
   return [
     "-v", "error", "-y",
     ...stickerInput,
-    "-i", input.audioPath,
+    ...audioInput,
     "-filter_complex", filterComplex,
-    "-map", "[v]", "-map", "1:a:0",
+    "-map", "[v]", ...audioMap,
     "-r", String(fps),
-    ...codecArgs,
+    ...filteredCodecArgs,
     "-t", seconds,
     input.outputPath
   ];
@@ -147,7 +157,7 @@ async function measureDurationMs(binaries: FfmpegBinaries, filePath: string): Pr
 export async function renderStickerVideo(
   binaries: FfmpegBinaries,
   request: VideoRenderRequest,
-  audio: PcmMono48k
+  audio: PcmMono48k | null
 ): Promise<VideoRenderResult> {
   const audioWindowMs = request.endMs - request.startMs;
   const durationMs = Math.max(audioWindowMs, Math.round(request.minDurationMs ?? 0));
@@ -176,10 +186,12 @@ export async function renderStickerVideo(
 
   return withTempDir(async (dir) => {
     const stickerPath = path.join(dir, `sticker.${request.stickerFormat}`);
-    const audioPath = path.join(dir, "audio.wav");
+    const audioPath = audio ? path.join(dir, "audio.wav") : null;
     const outputPath = path.join(dir, isMp4 ? "out.mp4" : "out.webm");
     await writeFile(stickerPath, request.stickerBytes);
-    await writeFile(audioPath, encodeWavBytes(padPcmToDuration(audio, durationMs)));
+    if (audio && audioPath) {
+      await writeFile(audioPath, encodeWavBytes(padPcmToDuration(audio, durationMs)));
+    }
 
     let size: { width: number; height: number };
     if (!isClip) {

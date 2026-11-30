@@ -16,15 +16,26 @@ export function stickerMimeType(format: StickerFormat): string {
   return `image/${format}`;
 }
 export type AudioFormat = "mp3" | "wav" | "ogg" | "m4a" | "aac";
+export type AudioMode = "original" | "replaced" | "none";
+export type SocialPlatform = "instagram" | "tiktok" | "local";
 export type ExportProfileId =
   | "video-mp4"
   | "video-webm-alpha"
   | "sound-bundle"
   | "standard-webp"
+  | "animated-webp"
   | "native-sound-sticker";
 
 export type StrokeOption = "none" | "white-8px";
 export type PreviewBackground = "checker" | "white" | "black" | "gray";
+
+export interface SocialSourceProvenance {
+  platform: SocialPlatform;
+  canonical_url?: string | null;
+  video_id?: string | null;
+  author?: string | null;
+  title?: string | null;
+}
 
 export interface StickerEdit {
   fit: "contain";
@@ -35,6 +46,9 @@ export interface StickerEdit {
   matte_color?: string;
   crop_x?: number;
   crop_y?: number;
+  crop_zoom?: number;
+  video_start_ms?: number;
+  video_end_ms?: number;
 }
 
 export interface StickerAsset {
@@ -47,6 +61,9 @@ export interface StickerAsset {
   has_alpha: boolean;
   animated: boolean;
   duration_ms?: number;
+  audio_mode?: AudioMode;
+  has_original_audio?: boolean;
+  social_source?: SocialSourceProvenance;
   edit: StickerEdit;
 }
 
@@ -75,6 +92,7 @@ export interface Association {
   audio_id: string;
   start_ms: number;
   end_ms: number;
+  audio_offset_ms?: number;
   volume: number;
   fade_in_ms: number;
   fade_out_ms: number;
@@ -103,7 +121,7 @@ export interface BundleMetadata {
 }
 
 export interface ProjectManifest {
-  schema_version: "1.0";
+  schema_version: "1.0" | "2.0";
   project: {
     id: string;
     name: string;
@@ -168,16 +186,34 @@ export interface VideoRenderRequest {
   videoOffsetMs?: number;
   /** Minimum output duration (e.g. animated GIF loop length) in ms. */
   minDurationMs?: number;
-  audioBytes: Uint8Array;
-  audioFormat: AudioFormat;
+  audioBytes?: Uint8Array;
+  audioFormat?: AudioFormat;
   startMs: number;
   endMs: number;
+  audioOffsetMs?: number;
   volume: number;
   matteColor: string;
   cropX?: number;
   cropY?: number;
+  cropZoom?: number;
   container: "mp4" | "webm-alpha";
 }
+
+export interface AnimatedWebpRenderRequest {
+  stickerBytes: Uint8Array;
+  stickerFormat: StickerFormat;
+  stickerWidth?: number;
+  stickerHeight?: number;
+  startMs: number;
+  endMs: number;
+  cropX?: number;
+  cropY?: number;
+  cropZoom?: number;
+}
+
+export type ExtractedAudioTrack =
+  | { hasAudio: true; wavBytes: Uint8Array; silent: false }
+  | { hasAudio: false; silent: true };
 
 export interface VideoRenderResult {
   bytes: Uint8Array;
@@ -196,6 +232,7 @@ export interface MediaEngine {
   probeImage(bytes: Uint8Array): Promise<ImageProbeInfo>;
   renderSticker(bytes: Uint8Array, edit: StickerEdit): Promise<RgbaFrame512>;
   encodeWebp(frame: RgbaFrame512): Promise<Uint8Array>;
+  encodeAnimatedWebp?(request: AnimatedWebpRenderRequest): Promise<Uint8Array>;
   probeAudio(bytes: Uint8Array): Promise<AudioProbeInfo>;
   waveform(bytes: Uint8Array): Promise<PeakBuckets>;
   renderAudio(bytes: Uint8Array, edit: { start_ms: number; end_ms: number; volume: number }): Promise<PcmMono48k>;
@@ -203,9 +240,9 @@ export interface MediaEngine {
   renderVideo(request: VideoRenderRequest): Promise<VideoRenderResult>;
   /**
    * Video stickers: pull the clip's sound out as a mono WAV so it can be trimmed like any audio.
-   * Returns a silent track of the clip's length when the video has no readable sound.
+   * Returns `{ hasAudio: false, silent: true }` without fabricating artificial audio when no track exists.
    */
-  extractAudioTrack?(videoBytes: Uint8Array, durationMs: number): Promise<{ wavBytes: Uint8Array; silent: boolean }>;
+  extractAudioTrack?(videoBytes: Uint8Array, durationMs: number): Promise<ExtractedAudioTrack>;
   zip(entries: ZipEntryInput[]): Promise<Uint8Array>;
   unzip(zipBytes: Uint8Array): Promise<ZipEntryInput[]>;
 }
@@ -257,6 +294,14 @@ export const EXPORT_PROFILES: Record<ExportProfileId, ExportProfileDefinition> =
   },
   "standard-webp": {
     id: "standard-webp",
+    enabled: true,
+    requiresAudio: false,
+    maxAudioMs: LIMITS.DEFAULT_VIDEO_MAX_AUDIO_MS,
+    extension: "webp",
+    mimeType: "image/webp"
+  },
+  "animated-webp": {
+    id: "animated-webp",
     enabled: true,
     requiresAudio: false,
     maxAudioMs: LIMITS.DEFAULT_VIDEO_MAX_AUDIO_MS,

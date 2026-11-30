@@ -1,0 +1,24 @@
+{
+  "id": "SilentReel99",
+  "extractor_key": "Instagram",
+  "webpage_url": "https://www.instagram.com/reel/SilentReel99/",
+  "title": "Sample public silent reel",
+  "uploader": "Silent Artist",
+  "channel": "silentartist",
+  "duration": 6.0,
+  "width": 1080,
+  "height": 1920,
+  "fps": 29.97,
+  "vcodec": "avc1.4d401f",
+  "acodec": "none",
+  "formats": [
+    {
+      "format_id": "1",
+      "ext": "mp4",
+      "width": 1080,
+      "height": 1920,
+      "vcodec": "avc1.4d401f",
+      "acodec": "none"
+    }
+  ]
+}

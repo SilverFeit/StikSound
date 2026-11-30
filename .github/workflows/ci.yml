@@ -42,10 +42,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - name: Install FFmpeg (social-import & video-engine E2E tests)
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - name: Run cargo test
         run: cargo test --workspace --exclude stiksound-desktop
 
-  project-store-tests:
+  cross-platform-rust-tests:
     strategy:
       fail-fast: false
       matrix:
@@ -54,5 +56,46 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - name: Run project-store tests
-        run: cargo test -p stiksound-project-store
+      - name: Provision pinned LGPL FFmpeg (Windows)
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $releaseTag = "autobuild-2026-10-31-12-59"
+          $asset = "ffmpeg-N-128227-g4811625b5f-win64-lgpl-shared.zip"
+          $pinnedHash = "df0064c654faad1537cbf31c399cd93d3aaf6147e23de094a62884ecd480a6bf"
+          $workDir = Join-Path $env:RUNNER_TEMP "stiksound-ci-ffmpeg"
+          New-Item -ItemType Directory -Force -Path $workDir | Out-Null
+          $zipPath = Join-Path $workDir $asset
+          Invoke-WebRequest -Uri "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/$releaseTag/$asset" -OutFile $zipPath
+          $actualHash = (Get-FileHash -Algorithm SHA256 -Path $zipPath).Hash.ToLowerInvariant()
+          if ($actualHash -ne $pinnedHash) {
+            throw "SHA-256 mismatch for ${asset}: expected $pinnedHash, got $actualHash"
+          }
+          $extractDir = Join-Path $workDir "extracted"
+          Expand-Archive -Path $zipPath -DestinationPath $extractDir -Force
+          $binDir = Join-Path (Get-ChildItem -Path $extractDir -Directory | Select-Object -First 1).FullName "bin"
+          echo "STIKSOUND_FFMPEG=$(Join-Path $binDir 'ffmpeg.exe')" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          echo "STIKSOUND_FFPROBE=$(Join-Path $binDir 'ffprobe.exe')" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          echo "$binDir" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Run Rust unit tests (Ubuntu)
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          cargo test -p stiksound-project-store
+          cargo test -p stiksound-social-import --lib
+      - name: Run Rust workspace + desktop unit tests with FFmpeg (Windows)
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo test -p stiksound-project-store
+          cargo test -p stiksound-audio-engine
+          cargo test -p stiksound-image-engine
+          cargo test -p stiksound-video-engine
+          cargo test -p stiksound-social-import
+          New-Item -ItemType Directory -Force -Path apps/desktop/dist | Out-Null
+          if (-not (Test-Path apps/desktop/dist/index.html)) {
+            Set-Content -Path apps/desktop/dist/index.html -Value '<!doctype html><html><body></body></html>' -Encoding utf8NoBOM
+          }
+          cargo test -p stiksound-desktop --lib

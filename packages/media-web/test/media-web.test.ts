@@ -7,11 +7,13 @@ import {
   decodeGifFramesRgba,
   encodeWavBytes,
   extractRawAudioSpecificConfig,
+  muxOpusPacketsToOgg,
   prepareAnimatedGifFrames,
   sanitizeMp4AudioChunkMeta,
   gifFrameDelayMs,
   resampleGifScheduleForEncoder,
   scheduleGifFramesForDuration,
+  sniffAudioContainer,
   sniffImageHeader,
   trimPcmSamples
 } from "../src/index";
@@ -461,3 +463,63 @@ describe("packages/media-web gif resource limits", () => {
   });
 });
 
+
+describe("microphone error mapping", () => {
+  it("maps permission failures to microphone-denied and the rest to microphone-unavailable", async () => {
+    const { microphoneError } = await import("../src/audio-recorder");
+    expect(microphoneError({ name: "NotAllowedError" }).code).toBe("microphone-denied");
+    expect(microphoneError({ name: "SecurityError" }).code).toBe("microphone-denied");
+    expect(microphoneError({ name: "PermissionDeniedError" }).code).toBe("microphone-denied");
+    expect(microphoneError({ name: "NotFoundError" }).code).toBe("microphone-unavailable");
+    expect(microphoneError({ name: "NotReadableError" }).code).toBe("microphone-unavailable");
+    expect(microphoneError(null).code).toBe("microphone-unavailable");
+  });
+
+  it("refuses to start where the browser has no recorder", async () => {
+    const { startMicrophoneRecording } = await import("../src/audio-recorder");
+    await expect(startMicrophoneRecording()).rejects.toMatchObject({ code: "microphone-unavailable" });
+  });
+});
+
+describe("camera error mapping", () => {
+  it("maps permission failures to camera-denied and missing APIs to camera-unavailable", async () => {
+    const { cameraError, openCameraStream } = await import("../src/camera-recorder");
+    expect(cameraError({ name: "NotAllowedError" }).code).toBe("camera-denied");
+    expect(cameraError({ name: "SecurityError" }).code).toBe("camera-denied");
+    expect(cameraError({ name: "NotFoundError" }).code).toBe("camera-unavailable");
+    expect(cameraError(null).code).toBe("camera-unavailable");
+    await expect(openCameraStream({ facingMode: "user", includeAudio: true })).rejects.toMatchObject({
+      code: "camera-unavailable"
+    });
+  });
+});
+
+describe("ogg opus muxer", () => {
+  it("writes RFC 7845 OggS/OpusHead/OpusTags pages with EOS and passes sniffAudioContainer as ogg", () => {
+    const ogg = muxOpusPacketsToOgg([
+      { data: new Uint8Array([0xf8, 0xff, 0xfe]), samples: 960 },
+      { data: new Uint8Array([0xf8, 0xaa, 0xbb, 0xcc]), samples: 960 }
+    ]);
+
+    const ascii = (start: number, len: number) =>
+      String.fromCharCode(...ogg.slice(start, start + len));
+    expect(ascii(0, 4)).toBe("OggS");
+    // BOS flag on page 0
+    expect(ogg[5]).toBe(0x02);
+    // OpusHead inside page 0 payload (header 27 + 1 lace = 28)
+    expect(ascii(28, 8)).toBe("OpusHead");
+
+    const text = new TextDecoder().decode(ogg);
+    expect(text).toContain("OpusTags");
+
+    // Final OggS page should have EOS flag (0x04)
+    let lastPageOffset = 0;
+    for (let i = 0; i <= ogg.length - 6; i++) {
+      if (ogg[i] === 0x4f && ogg[i + 1] === 0x67 && ogg[i + 2] === 0x67 && ogg[i + 3] === 0x53) {
+        lastPageOffset = i;
+      }
+    }
+    expect((ogg[lastPageOffset + 5]! & 0x04) !== 0).toBe(true);
+    expect(sniffAudioContainer(ogg).format).toBe("ogg");
+  });
+});

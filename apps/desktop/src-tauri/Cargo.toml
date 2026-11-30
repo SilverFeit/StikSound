@@ -15,9 +15,12 @@ tauri-build = { version = "2", features = [] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "gzip"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
+sha2 = "0.10"
 stiksound-audio-engine = { path = "../../../crates/audio-engine" }
 stiksound-image-engine = { path = "../../../crates/image-engine" }
 stiksound-project-store = { path = "../../../crates/project-store" }
+stiksound-social-import = { path = "../../../crates/social-import" }
+stiksound-video-engine = { path = "../../../crates/video-engine" }
 tauri = { version = "2", features = ["custom-protocol"] }
-tokio = { version = "1", features = ["net", "time"] }
+tokio = { version = "1", features = ["fs", "net", "sync", "time"] }
 url = "2"

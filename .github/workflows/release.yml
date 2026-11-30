@@ -56,10 +56,58 @@ jobs:
         run: |
           npm ci
           npm run build --workspace=@stiksound/desktop
+      - name: Stage LGPL FFmpeg & FFprobe sidecars for Windows installers
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $releaseTag = "autobuild-2026-10-31-12-59"
+          $baseUrl = "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/$releaseTag"
+          $asset = "ffmpeg-N-128227-g4811625b5f-win64-lgpl-shared.zip"
+          $pinnedHash = "df0064c654faad1537cbf31c399cd93d3aaf6147e23de094a62884ecd480a6bf"
+          $workDir = Join-Path $env:RUNNER_TEMP "stiksound-ffmpeg"
+          New-Item -ItemType Directory -Force -Path $workDir | Out-Null
+          $sumsPath = Join-Path $workDir "checksums.sha256"
+          $zipPath = Join-Path $workDir $asset
+          Invoke-WebRequest -Uri "$baseUrl/checksums.sha256" -OutFile $sumsPath
+          Invoke-WebRequest -Uri "$baseUrl/$asset" -OutFile $zipPath
+
+          $expectedHash = (Get-Content $sumsPath | ForEach-Object {
+            if ($_ -match '^([0-9a-fA-F]{64})\s+\*?(.+)$' -and $Matches[2].Trim() -eq $asset) {
+              $Matches[1].ToLowerInvariant()
+            }
+          } | Select-Object -First 1)
+          if (-not $expectedHash) {
+            throw "Missing SHA-256 entry for $asset in checksums.sha256"
+          }
+          $actualHash = (Get-FileHash -Algorithm SHA256 -Path $zipPath).Hash.ToLowerInvariant()
+          if ($actualHash -ne $expectedHash -or $actualHash -ne $pinnedHash) {
+            throw "SHA-256 mismatch for ${asset}: expected $pinnedHash / $expectedHash, got $actualHash"
+          }
+
+          $extractDir = Join-Path $workDir "extracted"
+          Expand-Archive -Path $zipPath -DestinationPath $extractDir -Force
+          $rootFolder = Get-ChildItem -Path $extractDir -Directory | Select-Object -First 1
+          $binDir = Join-Path $rootFolder.FullName "bin"
+          $licenseFile = Join-Path $rootFolder.FullName "LICENSE.txt"
+
+          $targetDir = "apps/desktop/src-tauri/binaries"
+          New-Item -ItemType Directory -Force -Path $targetDir | Out-Null
+          Copy-Item (Join-Path $binDir "ffmpeg.exe") $targetDir
+          Copy-Item (Join-Path $binDir "ffprobe.exe") $targetDir
+          Get-ChildItem (Join-Path $binDir "*.dll") | Copy-Item -Destination $targetDir
+          if (Test-Path $licenseFile) {
+            Copy-Item $licenseFile (Join-Path $targetDir "LICENSE.txt")
+          }
+
+          & (Join-Path $targetDir "ffmpeg.exe") -version | Select-Object -First 2
+          & (Join-Path $targetDir "ffprobe.exe") -version | Select-Object -First 2
+
+          $cfgPath = Join-Path (Get-Location) "apps/desktop/src-tauri/tauri.bundle-ffmpeg.json"
+          [System.IO.File]::WriteAllText($cfgPath, '{"bundle":{"resources":["binaries/*"]}}')
       - name: Build Tauri Windows installers and executable
         shell: pwsh
         run: |
-          npx --workspace=@stiksound/desktop tauri build --bundles nsis,msi
+          npx --workspace=@stiksound/desktop tauri build --bundles nsis,msi --config src-tauri/tauri.bundle-ffmpeg.json
           $tag = "${{ github.ref_name }}"
           if (-not $tag.StartsWith("v")) { $tag = "${{ github.event.inputs.tag }}" }
           $ver = $tag.TrimStart("v")
@@ -184,11 +232,12 @@ jobs:
             | **Google Chrome / Edge / Brave** | `StikSound-*-chrome-extension.zip` | Descomprime el ZIP, abre `chrome://extensions/`, activa **Modo de desarrollador** y pulsa **Cargar descomprimida** seleccionando la carpeta descomprimida. |
 
             ### Qué incluye esta versión
+            - **Nuevo en 2.0 (Desktop):** Importación de videos públicos desde enlaces de **Instagram** y **TikTok** (o video local `.mp4`/`.mov`/`.webm`) en espacio efímero aislado, con encuadre interactivo `1:1` + zoom (`1.0×–4.0×`), recorte temporal con paso cuadro a cuadro, gestión de audio de 3 modos (**Original**, **Reemplazar** con desfase, o **Sin audio** sin generar silencios artificiales) y exportación a **Sticker WebP Animado** (`512×512 ≤ 500 KiB` compatible con WhatsApp).
             - Soporte para stickers **PNG con transparencia**, **WebP**, **JPG** y **GIF animado** (en bucle con duración mínima de un ciclo y sincronizado con la vista previa).
             - Encuadre `1:1` automático desde el centro o moviendo el mouse encima **sin hacer clic**.
             - Selector directo de transparencia (**Transparente**, **Blanco**, **Negro** o **Color**).
             - Recorte de audio local (`MP3`/`WAV`/`OGG`/`M4A`) o enlace de **MyInstants** con selector **`5s | 10s`**.
-            - Interfaz multilingüe en **9 idiomas** (`ES`, `EN`, `PT`, `FR`, `DE`, `IT`, `RU`, `ZH`, `AR`), diálogo *Acerca de y licencias* renovado y botón **`➔`** / **`⬇`** para previsualizar, copiar o descargar (`MP4`, `WebM`, `ZIP` o `WebP`).
+            - Interfaz multilingüe en **9 idiomas** (`ES`, `EN`, `PT`, `FR`, `DE`, `IT`, `RU`, `ZH`, `AR`), diálogo *Acerca de y licencias* renovado y botón **`➔`** / **`⬇`** para previsualizar, copiar o descargar (`WebP Animado`, `MP4`, `WebM`, `ZIP` o `WebP`).
 
             > **Compatibilidad actual con WhatsApp:** A día de hoy, subir el MP4 como sticker con sonido **solo funciona directamente desde Android con WhatsApp Beta** (*Stickers → Crear → elegir MP4 en galería*, sujeto a activación gradual de Meta por cuenta). **Hoy no funciona en WhatsApp PC (normal ni beta), WhatsApp Web ni iPhone (iOS).**
 

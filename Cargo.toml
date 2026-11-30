@@ -5,6 +5,7 @@ members = [
   "crates/audio-engine",
   "crates/video-engine",
   "crates/project-store",
+  "crates/social-import",
   "apps/desktop/src-tauri",
 ]
 

@@ -30,19 +30,20 @@ You can use **StikSound directly in your browser** with zero installation (works
 >
 > **Want to paste direct MyInstants links?** Because of browser CORS security rules, MyInstants blocks direct downloads from static web pages. To paste MyInstants URLs directly, **install** the [Desktop app (Windows/macOS) or Chrome Extension](https://github.com/SilverFeit/StikSound/releases/latest) — or download the MP3 from MyInstants first and pick it in the web app.
 
-| Feature | 🌐 Web Version (GitHub Pages) | 💻 Desktop App / 🧩 Chrome Extension | ⌨️ CLI / 🤖 Local MCP |
-| --- | :---: | :---: | :---: |
-| **Installation required** | ❌ None ([open now](https://silverfeit.github.io/StikSound/)) | ✅ [Download release](https://github.com/SilverFeit/StikSound/releases/latest) | ✅ `StikSound-*-cli.zip` + Node 22 & FFmpeg |
-| **100% local processing** | ✅ | ✅ | ✅ |
-| **PNG / JPG / WebP / GIF stickers** | ✅ | ✅ | ✅ |
-| **Short video clips (`MP4`, `MOV`, `WebM`) as source** | ✅ | — | ✅ |
-| **Text-generated stickers (`--text`)** | — | — | ✅ |
-| **`5s \| 10s` duration toggle** | ✅ | ✅ | ✅ |
-| **Downloaded local audio files** | ✅ | ✅ | ✅ |
-| **Paste direct MyInstants URLs** | ❌ *(download MP3 first)* | ✅ | ✅ |
-| **Search MyInstants sounds (`search`)** | — | — | ✅ |
-| **Transparent WebM export** | ❌ *(MP4 only on web/mobile)* | ✅ | ✅ |
-| **AI assistant integration (MCP)** | — | — | ✅ *(Claude, Gemini, Codex, Cursor, VS Code)* |
+| Feature | 🌐 Web Version (GitHub Pages) | 🧩 Chrome Extension | 💻 Desktop App (2.0) | ⌨️ CLI / 🤖 Local MCP |
+| --- | :---: | :---: | :---: | :---: |
+| **Installation required** | ❌ None ([open now](https://silverfeit.github.io/StikSound/)) | ✅ [Download zip](https://github.com/SilverFeit/StikSound/releases/latest) | ✅ [Win/macOS installer](https://github.com/SilverFeit/StikSound/releases/latest) | ✅ `StikSound-*-cli.zip` + Node 22 & FFmpeg |
+| **100% local processing** | ✅ | ✅ | ✅ | ✅ |
+| **PNG / JPG / WebP / GIF stickers** | ✅ | ✅ | ✅ | ✅ |
+| **Local video clips (`MP4`, `MOV`, `WebM`) & camera** | ✅ *(web engine)* | ✅ *(camera/mic)* | ✅ *(2.0 editor + FFmpeg)* | ✅ |
+| **Public Instagram / TikTok links** | ❌ *(Desktop only)* | ❌ *(Desktop only)* | ✅ *(optional pinned `yt-dlp`)* | — |
+| **WhatsApp Animated WebP (`<= 500 KiB`)** | — | — | ✅ | — |
+| **Text-generated stickers (`--text`)** | — | — | — | ✅ |
+| **`5s \| 10s` duration toggle** | ✅ | ✅ | ✅ | ✅ |
+| **Local audio files & microphone recording** | ✅ | ✅ | ✅ | ✅ *(files)* |
+| **Paste direct MyInstants URLs** | ❌ *(download MP3 first)* | ✅ | ✅ | ✅ |
+| **Transparent WebM export** | ❌ *(MP4 only on web/mobile)* | ✅ | ✅ | ✅ |
+| **AI assistant integration (MCP)** | — | — | — | ✅ *(Claude, Gemini, Codex, Cursor, VS Code)* |
 
 ---
 
@@ -83,7 +84,7 @@ StikSound combines **a square image** and **an audio clip** into a downloadable 
 StikSound ships a **cross-platform CLI** (`macOS`, `Windows`, `Linux`) with a built-in **local MCP (Model Context Protocol) server** (`stiksound mcp`) so you can build stickers from the terminal or directly from an AI assistant while keeping all media processing local.
 
 > [!NOTE]
-> Desktop, Chrome Extension, and Web **do not bundle or require FFmpeg**. The CLI is distributed separately (`StikSound-*-cli.zip`) and requires **Node.js 22+** and **FFmpeg**. See [apps/cli/README.md](apps/cli/README.md) for full CLI flags.
+> **Web and Chrome Extension** do not bundle or require FFmpeg or `yt-dlp`. In **StikSound 2.0**, the **Desktop app** uses **FFmpeg** (Windows installers bundle pinned SHA-256-verified LGPL shared builds and offer opt-in managed download; macOS uses system FFmpeg or `STIKSOUND_FFMPEG`) for the 2.0 video editor and Animated WebP, plus an **optional pinned `yt-dlp`** (SHA-256-verified, zero cookies) exclusively for public Instagram and TikTok links. The CLI is distributed separately (`StikSound-*-cli.zip`) and requires **Node.js 22+** and **FFmpeg**. See [apps/cli/README.md](apps/cli/README.md) for full CLI flags.
 
 ### MCP Tools Exposed Locally (`stiksound mcp`)
 
@@ -223,7 +224,7 @@ cargo test --workspace --exclude stiksound-desktop
 ### Windows & macOS
 1. Open [**Releases**](https://github.com/SilverFeit/StikSound/releases/latest).
 2. Download the installer or binary for your platform (`windows-x64` or `macos-universal`).
-3. Launch StikSound — no FFmpeg or external tools required. *(On macOS, right-click → **Open** if Gatekeeper prompts for an unsigned developer).*
+3. Launch StikSound. Classic image/GIF + audio workflows run immediately; the **2.0 video editor** (local `MP4`/`MOV`/`WebM`, camera video, and **Desktop-only** public Instagram/TikTok URLs) uses **FFmpeg** (bundled/managed pinned LGPL build on Windows; system FFmpeg or `STIKSOUND_FFMPEG` on macOS) and an optional opt-in pinned **`yt-dlp`** verified by SHA-256. *(On macOS, right-click → **Open** if Gatekeeper prompts for an unsigned developer).*
 
 ### Chrome / Edge / Brave Extension
 1. Download `StikSound-*-chrome-extension.zip` from [**Releases**](https://github.com/SilverFeit/StikSound/releases/latest) and unzip it.
