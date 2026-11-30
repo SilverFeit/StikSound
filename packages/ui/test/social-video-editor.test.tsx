@@ -638,8 +638,7 @@ describe("StikSound 2.0 Social Video Editor UI", () => {
         engine={createMockEngine()}
         shell={{
           socialVideo: socialBridge,
-          saveArtifact: async () => undefined,
-          fetchAudioFromUrl: async () => ({ bytes: new Uint8Array(), filename: "s.mp3" })
+          saveArtifact: async () => undefined
         }}
         initialLocale="es"
         checkForUpdate={false}
