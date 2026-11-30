@@ -221,33 +221,34 @@ jobs:
           name: StikSound ${{ startsWith(github.ref_name, 'v') && github.ref_name || github.event.inputs.tag }} — Windows, macOS, Chrome Extension & CLI
           generate_release_notes: true
           body: |
-            ## 🌐 Versión Web (sin instalación) y Descargas (100% local, sin FFmpeg)
+            ## 🌐 Versión Web (sin instalación) y Descargas (100% local)
 
             > **¿Prefieres no instalar nada?** Usa la versión web en **[silverfeit.github.io/StikSound](https://silverfeit.github.io/StikSound/)** (funciona en PC, Android y iPhone como PWA con audios descargados en tu dispositivo). Para pegar enlaces directos de **MyInstants** o exportar **WebM transparente**, descarga la app de escritorio o la extensión de Chrome abajo.
 
             | Plataforma | Archivo recomendado | Cómo usar |
             | --- | --- | --- |
-            | **Windows 10/11 (64-bit)** | `StikSound-*-windows-x64.exe` *(portable)* o `*-setup.exe` *(instalador)* | Doble clic para abrir o instalar al instante. |
-            | **macOS (Apple Silicon & Intel)** | `StikSound-*-macos-universal.dmg` o `.app.zip` | Arrastra `StikSound.app` a **Aplicaciones**. *(Si macOS muestra aviso de desarrollador no verificado: clic derecho → **Abrir**).* |
+            | **Windows 10/11 (64-bit)** | `StikSound-*-windows-x64.exe` *(portable)*, `*-setup.exe` *(NSIS)* o `StikSound-*-windows-x64.msi` *(MSI)* | Doble clic para abrir o instalar al instante *(incluye binarios LGPL de FFmpeg fijados)*. |
+            | **macOS (Apple Silicon & Intel)** | `StikSound-*-macos-universal.dmg` o `.app.zip` | Arrastra `StikSound.app` a **Aplicaciones** *(si macOS muestra aviso de desarrollador no verificado: clic derecho → **Abrir**)*. El editor de video 2.0 usa FFmpeg del sistema o `STIKSOUND_FFMPEG`. |
             | **Google Chrome / Edge / Brave** | `StikSound-*-chrome-extension.zip` | Descomprime el ZIP, abre `chrome://extensions/`, activa **Modo de desarrollador** y pulsa **Cargar descomprimida** seleccionando la carpeta descomprimida. |
 
             ### Qué incluye esta versión
-            - **Nuevo en 2.0 (Desktop):** Importación de videos públicos desde enlaces de **Instagram** y **TikTok** (o video local `.mp4`/`.mov`/`.webm`) en espacio efímero aislado, con encuadre interactivo `1:1` + zoom (`1.0×–4.0×`), recorte temporal con paso cuadro a cuadro, gestión de audio de 3 modos (**Original**, **Reemplazar** con desfase, o **Sin audio** sin generar silencios artificiales) y exportación a **Sticker WebP Animado** (`512×512 ≤ 500 KiB` compatible con WhatsApp).
+            - **Nuevo en 2.0 (Desktop):** Importación de videos locales (`MP4`/`MOV`/`M4V`/`WebM`), cámara o enlaces públicos de **Instagram** (Reels, videos y publicaciones de foto públicas) y **TikTok** en espacio efímero aislado, con encuadre interactivo `1:1` + zoom (`1.0×–4.0×`), recorte temporal con paso cuadro a cuadro, gestión de audio de 3 modos (**Original**, **Reemplazar** con desfase, o **Sin audio** sin generar silencios artificiales) y exportación a **Sticker WebP Animado** (`512×512 ≤ 500 KiB` compatible con WhatsApp).
+            - **Biblioteca local opt-in:** guarda tus stickers, GIFs, videos y audios en el dispositivo tras aceptar el consentimiento (IndexedDB en Web/Extensión; carpeta `library/` en Desktop), con favoritos y colecciones, sin subir nada a servidores externos.
             - Soporte para stickers **PNG con transparencia**, **WebP**, **JPG** y **GIF animado** (en bucle con duración mínima de un ciclo y sincronizado con la vista previa).
             - Encuadre `1:1` automático desde el centro o moviendo el mouse encima **sin hacer clic**.
             - Selector directo de transparencia (**Transparente**, **Blanco**, **Negro** o **Color**).
-            - Recorte de audio local (`MP3`/`WAV`/`OGG`/`M4A`) o enlace de **MyInstants** con selector **`5s | 10s`**.
+            - Recorte de audio local (`MP3`/`WAV`/`OGG`/`M4A`), micrófono (corte automático a los 30 s) o enlace de **MyInstants** con selector **`5s | 10s`**.
             - Interfaz multilingüe en **9 idiomas** (`ES`, `EN`, `PT`, `FR`, `DE`, `IT`, `RU`, `ZH`, `AR`), diálogo *Acerca de y licencias* renovado y botón **`➔`** / **`⬇`** para previsualizar, copiar o descargar (`WebP Animado`, `MP4`, `WebM`, `ZIP` o `WebP`).
 
-            > **Compatibilidad actual con WhatsApp:** A día de hoy, subir el MP4 como sticker con sonido **solo funciona directamente desde Android con WhatsApp Beta** (*Stickers → Crear → elegir MP4 en galería*, sujeto a activación gradual de Meta por cuenta). **Hoy no funciona en WhatsApp PC (normal ni beta), WhatsApp Web ni iPhone (iOS).**
+            > **Compatibilidad actual con WhatsApp:** A día de hoy, subir el MP4 como sticker con sonido **solo funciona directamente desde Android con WhatsApp Beta** (*Stickers → Crear → elegir MP4 en galería*, sujeto a activación gradual de Meta por cuenta). **Hoy no funciona en WhatsApp PC (normal ni beta), WhatsApp Web ni iPhone (iOS).** El **WebP Animado** (`512×512 ≤ 500 KiB`) es silencioso.
 
             ### CLI headless (asset aparte)
 
-            Escritorio, extensión y web **no incluyen ni necesitan FFmpeg**. El CLI es otro archivo de este release y no entra en esos instaladores.
+            La **versión web** y la **extensión de Chrome** no incluyen ni necesitan FFmpeg. En escritorio, Windows incluye binarios LGPL de FFmpeg fijados y macOS usa FFmpeg del sistema o `STIKSOUND_FFMPEG`. El CLI es otro archivo de este release y no entra en esos instaladores.
 
             | Archivo | Cómo usar |
             | --- | --- |
-            | `StikSound-*-cli.zip` | Requiere **Node.js 22** y **FFmpeg** en el sistema. Descomprime y ejecuta `bin/stiksound` (macOS y Linux) o `bin\stiksound.cmd` (Windows). Incluye `stiksound search <query>`, creación desde texto (`--text`) y el servidor MCP local `stiksound mcp` con 5 tools (`search_sounds`, `create_sound_sticker`, `probe_media`, `export_project`, `check_environment`). No modifica el núcleo de las apps gráficas. |
+            | `StikSound-*-cli.zip` | Requiere **Node.js 22** y **FFmpeg** en el sistema. Descomprime y ejecuta `bin/stiksound` (macOS y Linux) o `bin\stiksound.cmd` (Windows). Incluye `stiksound search <query>`, stickers desde texto (`--text`), packs por lotes (`stiksound pack`) y el servidor MCP local `stiksound mcp` con 8 tools (`search_sounds`, `search_meme_gifs`, `probe_media`, `create_sound_sticker`, `export_project`, `plan_sticker_pack`, `create_sticker_pack`, `check_environment`). |
 
             ---
 
@@ -258,24 +259,26 @@ jobs:
 
             | Platform | Recommended file | How to use |
             | --- | --- | --- |
-            | **Windows 10/11 (64-bit)** | `StikSound-*-windows-x64.exe` *(portable)* or `*-setup.exe` *(installer)* | Double-click to run or install immediately. |
-            | **macOS (Apple Silicon & Intel)** | `StikSound-*-macos-universal.dmg` or `.app.zip` | Drag `StikSound.app` to **Applications**. *(If Gatekeeper warns about an unverified developer: right-click → **Open**).* |
+            | **Windows 10/11 (64-bit)** | `StikSound-*-windows-x64.exe` *(portable)*, `*-setup.exe` *(NSIS)*, or `StikSound-*-windows-x64.msi` *(MSI)* | Double-click to run or install immediately *(bundles pinned LGPL FFmpeg sidecars)*. |
+            | **macOS (Apple Silicon & Intel)** | `StikSound-*-macos-universal.dmg` or `.app.zip` | Drag `StikSound.app` to **Applications** *(if Gatekeeper warns about an unverified developer: right-click → **Open**)*. The 2.0 video editor uses system FFmpeg or `STIKSOUND_FFMPEG`. |
             | **Google Chrome / Edge / Brave** | `StikSound-*-chrome-extension.zip` | Unzip the archive, open `chrome://extensions/`, enable **Developer mode**, and click **Load unpacked** on the extracted folder. |
 
             #### Highlights
+            - **New in 2.0 (Desktop):** Import local videos (`MP4`/`MOV`/`M4V`/`WebM`), camera captures, or public **Instagram** (Reels, videos, and public photo posts) / **TikTok** URLs in an isolated ephemeral workspace, with `1:1` zoom (`1.0×–4.0×`), frame-by-frame timeline trim, 3 audio modes (**Original**, **Replace** with offset, or **Mute** without inventing silent audio), and **Animated WebP** (`512×512 ≤ 500 KiB`) export.
+            - **Opt-in local library:** store your stickers, GIFs, videos, and audio clips on-device after consent (IndexedDB on Web/Extension; `library/` folder on Desktop) with favorites and collections — nothing is uploaded.
             - Supports **PNG with alpha**, **WebP**, **JPG**, and **animated GIF** (looped, matching preview delays and per-frame keyframes).
-            - Zero-click `1:1` crop framing, direct matte/transparency selector, and `5s | 10s` audio duration toggle.
+            - Zero-click `1:1` crop framing, direct matte/transparency selector, microphone capture (30 s cap), and `5s | 10s` audio duration toggle.
             - **9 built-in UI languages** (`ES`, `EN`, `PT`, `FR`, `DE`, `IT`, `RU`, `ZH`, `AR`) and updated About & licenses dialog.
 
-            > **WhatsApp compatibility today:** Uploading the MP4 as a sound sticker **only works directly on Android with WhatsApp Beta** (*Stickers → Create → pick MP4 from gallery*, subject to Meta's gradual per-account rollout). **It does not currently work on WhatsApp PC (stable or beta), WhatsApp Web, or iPhone (iOS).**
+            > **WhatsApp compatibility today:** Uploading the MP4 as a sound sticker **only works directly on Android with WhatsApp Beta** (*Stickers → Create → pick MP4 from gallery*, subject to Meta's gradual per-account rollout). **It does not currently work on WhatsApp PC (stable or beta), WhatsApp Web, or iPhone (iOS).** **Animated WebP** (`512×512 ≤ 500 KiB`) is silent.
 
             #### Headless CLI (separate asset)
 
-            Desktop, extension, and web **do not bundle or require FFmpeg**. The CLI is a separate file in this release and is not inside those installers.
+            The **web app** and **Chrome extension** do not bundle or require FFmpeg. On desktop, Windows installers ship pinned LGPL FFmpeg sidecars and macOS uses system FFmpeg or `STIKSOUND_FFMPEG`. The CLI is a separate file in this release and is not inside those installers.
 
             | File | How to use |
             | --- | --- |
-            | `StikSound-*-cli.zip` | Requires **Node.js 22** and **FFmpeg** on the machine. Unzip and run `bin/stiksound` (macOS and Linux) or `bin\stiksound.cmd` (Windows). Includes `stiksound search <query>`, text-to-sticker (`--text`), and the local MCP server `stiksound mcp` exposing 5 tools (`search_sounds`, `create_sound_sticker`, `probe_media`, `export_project`, `check_environment`). It does not change the GUI apps. |
+            | `StikSound-*-cli.zip` | Requires **Node.js 22** and **FFmpeg** on the machine. Unzip and run `bin/stiksound` (macOS and Linux) or `bin\stiksound.cmd` (Windows). Includes `stiksound search <query>`, text-to-sticker (`--text`), batch packs (`stiksound pack`), and the local MCP server `stiksound mcp` exposing 8 tools (`search_sounds`, `search_meme_gifs`, `probe_media`, `create_sound_sticker`, `export_project`, `plan_sticker_pack`, `create_sticker_pack`, `check_environment`). |
 
             </details>
 
@@ -286,24 +289,26 @@ jobs:
 
             | Plataforma | Arquivo recomendado | Como usar |
             | --- | --- | --- |
-            | **Windows 10/11 (64-bit)** | `StikSound-*-windows-x64.exe` *(portátil)* ou `*-setup.exe` *(instalador)* | Clique duas vezes para abrir ou instalar. |
-            | **macOS (Apple Silicon & Intel)** | `StikSound-*-macos-universal.dmg` ou `.app.zip` | Arraste `StikSound.app` para **Aplicativos**. *(Se aparecer aviso de desenvolvedor não verificado: clique com o botão direito → **Abrir**).* |
+            | **Windows 10/11 (64-bit)** | `StikSound-*-windows-x64.exe` *(portátil)*, `*-setup.exe` *(NSIS)* ou `StikSound-*-windows-x64.msi` *(MSI)* | Clique duas vezes para abrir ou instalar *(inclui binários LGPL do FFmpeg fixados)*. |
+            | **macOS (Apple Silicon & Intel)** | `StikSound-*-macos-universal.dmg` ou `.app.zip` | Arraste `StikSound.app` para **Aplicativos** *(se aparecer aviso de desenvolvedor não verificado: clique com o botão direito → **Abrir**)*. O editor de vídeo 2.0 usa o FFmpeg do sistema ou `STIKSOUND_FFMPEG`. |
             | **Google Chrome / Edge / Brave** | `StikSound-*-chrome-extension.zip` | Extraia o ZIP, abra `chrome://extensions/`, ative o **Modo do desenvolvedor** e clique em **Carregar sem compactação**. |
 
             #### Novidades incluídas
+            - **Novo no 2.0 (Desktop):** Importação de vídeos locais (`MP4`/`MOV`/`M4V`/`WebM`), câmera ou links públicos do **Instagram** (Reels, vídeos e publicações de foto públicas) e **TikTok** em espaço efêmero isolado, com zoom `1:1` (`1.0×–4.0×`), recorte quadro a quadro, 3 modos de áudio (**Original**, **Substituir** com desfase ou **Sem áudio** sem inventar silêncio artificial) e exportação em **WebP Animado** (`512×512 ≤ 500 KiB`).
+            - **Biblioteca local opt-in:** guarde figurinhas, GIFs, vídeos e áudios no dispositivo após consentimento (IndexedDB na Web/Extensão; pasta `library/` no Desktop), com favoritos e coleções, sem enviar nada para a nuvem.
             - Suporte para **PNG com transparência**, **WebP**, **JPG** e **GIF animado** (em loop sincronizado com a prévia).
-            - Enquadramento `1:1` sem clique, seletor direto de fundo/transparência e botão de duração **`5s | 10s`**.
+            - Enquadramento `1:1` sem clique, seletor direto de fundo/transparência, gravação de microfone (limite de 30 s) e botão de duração **`5s | 10s`**.
             - **9 idiomas na interface** (`ES`, `EN`, `PT`, `FR`, `DE`, `IT`, `RU`, `ZH`, `AR`) e janela Sobre e licenças atualizada.
 
-            > **Compatibilidade atual no WhatsApp:** Enviar o MP4 como figurinha com som **só funciona diretamente no Android com WhatsApp Beta** (*Figurinhas → Criar → escolher MP4 na galeria*, sujeito à liberação gradual da Meta por conta). **Hoje não funciona no WhatsApp PC (normal ou beta), WhatsApp Web nem iPhone (iOS).**
+            > **Compatibilidade atual no WhatsApp:** Enviar o MP4 como figurinha com som **só funciona diretamente no Android com WhatsApp Beta** (*Figurinhas → Criar → escolher MP4 na galeria*, sujeito à liberação gradual da Meta por conta). **Hoje não funciona no WhatsApp PC (normal ou beta), WhatsApp Web nem iPhone (iOS).** O **WebP Animado** (`512×512 ≤ 500 KiB`) é silencioso.
 
             #### CLI headless (arquivo separado)
 
-            Desktop, extensão e web **não incluem nem exigem FFmpeg**. O CLI é outro arquivo deste release e não entra nesses instaladores.
+            O **app web** e a **extensão do Chrome** não incluem nem exigem FFmpeg. No desktop, os instaladores Windows incluem binários LGPL do FFmpeg fixados e o macOS usa o FFmpeg do sistema ou `STIKSOUND_FFMPEG`. O CLI é outro arquivo deste release e não entra nesses instaladores.
 
             | Arquivo | Como usar |
             | --- | --- |
-            | `StikSound-*-cli.zip` | Exige **Node.js 22** e **FFmpeg** na máquina. Extraia e execute `bin/stiksound` (macOS e Linux) ou `bin\stiksound.cmd` (Windows). Inclui `stiksound search <query>`, criação a partir de texto (`--text`) e o servidor MCP local `stiksound mcp` com 5 tools (`search_sounds`, `create_sound_sticker`, `probe_media`, `export_project`, `check_environment`). Não altera os apps gráficos. |
+            | `StikSound-*-cli.zip` | Exige **Node.js 22** e **FFmpeg** na máquina. Extraia e execute `bin/stiksound` (macOS e Linux) ou `bin\stiksound.cmd` (Windows). Inclui `stiksound search <query>`, criação a partir de texto (`--text`), pacotes em lote (`stiksound pack`) e o servidor MCP local `stiksound mcp` com 8 tools (`search_sounds`, `search_meme_gifs`, `probe_media`, `create_sound_sticker`, `export_project`, `plan_sticker_pack`, `create_sticker_pack`, `check_environment`). |
 
             </details>
           files: artifacts/*

@@ -4,7 +4,14 @@ A headless, cross-platform CLI (macOS, Windows, and Linux) for creating StikSoun
 
 It reuses `@stiksound/core` and `@stiksound/providers` directly without modifying or adding dependencies to the Desktop, Chrome Extension, or Web GUI builds.
 
-> **WhatsApp compatibility note:** The exported MP4/WebM is a video file, not an installed WhatsApp sticker. WhatsApp has no public format for native sound stickers; only some Android WhatsApp Beta accounts can import an MP4 from the gallery under *Stickers -> Create*.
+> **WhatsApp compatibility note:** The exported MP4/WebM is a video file, not an installed WhatsApp sticker. WhatsApp has no public format for native sound stickers; only some Android WhatsApp Beta accounts can import an MP4 from the gallery under *Stickers -> Create* (does not work on WhatsApp Desktop, WhatsApp Web, or iPhone).
+
+## What the CLI does not do
+
+- **No local library:** the CLI writes directly to `--output` / `--output-dir` and does not manage the GUI library (`IndexedDB` / `library/`).
+- **No camera or microphone capture:** pass local media files (or MyInstants URLs).
+- **No Instagram or TikTok URLs:** social video import is exclusive to the Desktop 2.0 app.
+- **No `animated-webp` or `native-sound-sticker`:** enabled CLI export profiles are `video-mp4`, `video-webm-alpha`, `sound-bundle`, and `standard-webp`.
 
 ## Requirements
 
@@ -181,6 +188,60 @@ stiksound mcp [--output-dir /path/to/output]
 ```
 
 In MCP mode, all file paths must be absolute or start with `~/`.
+
+#### Client setup locations
+
+Replace `/ABSOLUTE/PATH/stiksound-cli/cli.mjs` with the path where you extracted `StikSound-<version>-cli.zip` (or `apps/cli/dist/cli.mjs` when built from source).
+
+- **Standard `mcpServers` JSON** (`Claude Desktop`, `Gemini CLI`, `Antigravity`, `Cursor`, `Windsurf`):
+
+  ```json
+  {
+    "mcpServers": {
+      "stiksound": {
+        "command": "node",
+        "args": ["/ABSOLUTE/PATH/stiksound-cli/cli.mjs", "mcp"]
+      }
+    }
+  }
+  ```
+
+  - **Claude Desktop:** `~/Library/Application Support/Claude/claude_desktop_config.json` (macOS) or `%APPDATA%\Claude\claude_desktop_config.json` (Windows), then restart Claude Desktop.
+  - **Gemini CLI:** `~/.gemini/settings.json`, or run `gemini mcp add stiksound node "/ABSOLUTE/PATH/stiksound-cli/cli.mjs" mcp`.
+  - **Google Antigravity:** `~/.gemini/antigravity/mcp_config.json`.
+  - **Cursor:** `~/.cursor/mcp.json` or `.cursor/mcp.json`.
+  - **Windsurf:** `~/.codeium/windsurf/mcp_config.json`.
+- **Claude Code:**
+
+  ```bash
+  claude mcp add stiksound --scope user -- node "/ABSOLUTE/PATH/stiksound-cli/cli.mjs" mcp
+  ```
+
+- **OpenAI Codex CLI** (`~/.codex/config.toml`):
+
+  ```toml
+  [mcp_servers.stiksound]
+  command = "node"
+  args = ["/ABSOLUTE/PATH/stiksound-cli/cli.mjs", "mcp"]
+  ```
+
+  Or: `codex mcp add stiksound -- node "/ABSOLUTE/PATH/stiksound-cli/cli.mjs" mcp`.
+
+  > **Note on ChatGPT web/desktop connectors:** ChatGPT cloud MCP connectors only support remote HTTPS endpoints (Streamable HTTP/SSE) and cannot launch local `stdio` processes directly. Use **Codex CLI**, **VS Code / GitHub Copilot**, or **Cursor** for local stdio MCP.
+
+- **VS Code / GitHub Copilot** (`.vscode/mcp.json`):
+
+  ```json
+  {
+    "servers": {
+      "stiksound": {
+        "type": "stdio",
+        "command": "node",
+        "args": ["/ABSOLUTE/PATH/stiksound-cli/cli.mjs", "mcp"]
+      }
+    }
+  }
+  ```
 
 ## Environment variables
 

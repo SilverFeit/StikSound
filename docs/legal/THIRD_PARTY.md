@@ -21,9 +21,8 @@ Este documento registra el software de terceros, códecs y bibliotecas incluidas
 | --- | --- | --- |
 | `serde` / `serde_json` | MIT OR Apache-2.0 | Serialización de manifiestos JSON y metadatos `ffprobe`/`yt-dlp` |
 | `thiserror` | MIT OR Apache-2.0 | Tipos de error estructurados |
-| `image` | MIT OR Apache-2.0 | Decodificación y redimensionado de PNG, JPEG y WebP |
+| `image` | MIT OR Apache-2.0 | Decodificación y codificación de PNG, JPEG, WebP estático y GIF |
 | `gif` | MIT OR Apache-2.0 | Inspección y decodificación de GIF animados |
-| `webp` | MIT OR Apache-2.0 | Codificación WebP estática con alfa |
 | `webp-animation` (`libwebp`) | MIT OR Apache-2.0 / BSD-3-Clause | Codificación Animated WebP `512×512` `≤ 500 KiB` |
 | `symphonia` | MPL-2.0 | Lectura/decodificación de audio en Rust puro (MP3, WAV, OGG, AAC) |
 | `zip` | MIT | Lectura y escritura de proyectos `.stiksound.zip` y extracción segura de herramientas |
@@ -33,11 +32,12 @@ Este documento registra el software de terceros, códecs y bibliotecas incluidas
 | `tokio` | MIT | Runtime asíncrono para subprocesos aislados y E/S |
 | `url` | MIT OR Apache-2.0 | Análisis y validación estricta de URLs |
 
-## Paquetes TypeScript y Navegador (`packages/*`, `apps/extension`, `apps/web`)
+## Paquetes TypeScript y Navegador (`packages/*`, `apps/desktop`, `apps/extension`, `apps/web`)
 
 | Paquete | Licencia | Propósito |
 | --- | --- | --- |
 | `react` / `react-dom` | MIT | Componentes de interfaz compartidos |
+| `@tauri-apps/api` | Apache-2.0 OR MIT | Puente IPC entre el frontend React y Rust en escritorio |
 | `fflate` | MIT | Compresión/descompresión ZIP en JS puro |
 | `mp4-muxer` | MIT | Multiplexado MP4 ISO-BMFF para WebCodecs |
 | `webm-muxer` | MIT | Multiplexado WebM VP9/Opus para WebCodecs |
@@ -70,8 +70,9 @@ StikSound itself is dual-licensed under **MIT OR Apache-2.0** (see [LICENSE-MIT]
   - Classic stickers (Desktop, Extension, Web) continue to process locally via Rust (`image`, `gif`, `symphonia`), WebCodecs / `MediaRecorder`, and pure-TS muxers (`mp4-muxer`, `webm-muxer`).
   - Desktop 2.0 Social Video & Animated WebP pipeline invokes external LGPLv2.1+ `ffmpeg`/`ffprobe` binaries (non-GPL, user-replaceable via `STIKSOUND_FFMPEG`/`STIKSOUND_FFPROBE` or `PATH`), links `webp-animation` (`MIT OR Apache-2.0`) / `libwebp` (`BSD-3-Clause`) for `512×512 ≤ 500 KiB` Animated WebP stickers, and offers an **opt-in**, pinned-version, SHA-256-verified standalone `yt-dlp` subprocess invoked strictly with `--no-cookies-from-browser`. Note: while `yt-dlp` source is `Unlicense`, official standalone `yt-dlp` binary releases are a combined **GPLv3** work due to bundled dependencies; StikSound (`MIT OR Apache-2.0`) never bundles `yt-dlp`, downloads it separately only upon user opt-in, and supports using a pre-installed system `yt-dlp` (`PATH` or `STIKSOUND_YTDLP`).
   - Source videos live exclusively in an ephemeral per-job cache workspace and are purged on completion, cancellation, reset, or exit; they are never persisted inside `.stiksound.zip`.
-- **Rust Crates:** `serde` / `serde_json`, `thiserror`, `image`, `gif`, `webp`, `webp-animation` (`libwebp` `BSD-3-Clause`), `sha2`, `tauri`, `reqwest`, `url` (`MIT OR Apache-2.0`); `zip`, `tokio` (`MIT`); `symphonia` (`MPL-2.0`).
-- **TypeScript Packages:** `react`, `react-dom`, `fflate`, `mp4-muxer`, `webm-muxer`, `vitest` (`MIT`).
+- **Rust Crates:** `serde` / `serde_json`, `thiserror`, `image`, `gif`, `webp-animation` (`libwebp` `BSD-3-Clause`), `sha2`, `tauri`, `reqwest`, `url` (`MIT OR Apache-2.0`); `zip`, `tokio` (`MIT`); `symphonia` (`MPL-2.0`).
+- **TypeScript & Browser Packages:** `react`, `react-dom`, `fflate`, `mp4-muxer`, `webm-muxer`, `vitest` (`MIT`); `@tauri-apps/api` (`Apache-2.0 OR MIT`).
+- **CLI & MCP Packages (`apps/cli`):** `@jsquash/webp` (`Apache-2.0`), `@modelcontextprotocol/sdk` (`MIT`), `@resvg/resvg-wasm` (`MPL-2.0`), `@expo-google-fonts/archivo-black` (`MIT AND OFL-1.1`), `zod` (`MIT`).
 - **Content Rights:** Sounds from MyInstants and public videos processed by the user remain the property of their respective owners. StikSound never harvests cookies or bypasses authentication/DRM.
 
 </details>
@@ -83,9 +84,10 @@ StikSound itself is dual-licensed under **MIT OR Apache-2.0** (see [LICENSE-MIT]
 
 O StikSound é distribuído sob licença dupla **MIT OR Apache-2.0** (veja [LICENSE-MIT](../../LICENSE-MIT) e [LICENSE-APACHE](../../LICENSE-APACHE)).
 
-- **Política de Mídia Local (2.0):** Stickers clássicos continuam sendo processados localmente via WebCodecs e muxers em TypeScript puro (`mp4-muxer`, `webm-muxer`). O pipeline de vídeo social e WebP Animado no Desktop 2.0 utiliza binários externos `ffmpeg`/`ffprobe` sob LGPLv2.1+, `webp-animation` (`MIT OR Apache-2.0`) / `libwebp` (`BSD-3-Clause`), e `yt-dlp` opcional em versão fixada (opt-in, nunca incluído no instalador do StikSound, verificado via `SHA2-256SUMS` e executado com `--no-cookies-from-browser`; enquanto o código-fonte do `yt-dlp` é `Unlicense`, seus binários oficiais são uma obra combinada **GPLv3**, podendo também usar um `yt-dlp` já instalado no sistema). Vídeos temporários nunca são salvos em `.stiksound.zip`.
-- **Crates Rust:** `serde` / `serde_json`, `thiserror`, `image`, `gif`, `webp`, `webp-animation`, `sha2`, `tauri`, `reqwest`, `url` (`MIT OR Apache-2.0`); `zip`, `tokio` (`MIT`); `symphonia` (`MPL-2.0`).
-- **Pacotes TypeScript:** `react`, `react-dom`, `fflate`, `mp4-muxer`, `webm-muxer`, `vitest` (`MIT`).
+- **Política de Mídia Local (2.0):** Stickers clássicos continuam sendo processados localmente via Rust (`image`, `gif`, `symphonia`), WebCodecs / `MediaRecorder` e muxers em TypeScript puro (`mp4-muxer`, `webm-muxer`). O pipeline de vídeo social e WebP Animado no Desktop 2.0 utiliza binários externos `ffmpeg`/`ffprobe` sob LGPLv2.1+ (substituíveis pelo usuário via `STIKSOUND_FFMPEG`/`STIKSOUND_FFPROBE` ou `PATH`), `webp-animation` (`MIT OR Apache-2.0`) / `libwebp` (`BSD-3-Clause`), e `yt-dlp` opcional em versão fixada (opt-in, nunca incluído no instalador do StikSound, verificado via `SHA2-256SUMS` e executado com `--no-cookies-from-browser`; enquanto o código-fonte do `yt-dlp` é `Unlicense`, seus binários oficiais são uma obra combinada **GPLv3**, podendo também usar um `yt-dlp` já instalado no sistema). Vídeos temporários nunca são salvos em `.stiksound.zip`.
+- **Crates Rust:** `serde` / `serde_json`, `thiserror`, `image`, `gif`, `webp-animation` (`libwebp` `BSD-3-Clause`), `sha2`, `tauri`, `reqwest`, `url` (`MIT OR Apache-2.0`); `zip`, `tokio` (`MIT`); `symphonia` (`MPL-2.0`).
+- **Pacotes TypeScript e Navegador:** `react`, `react-dom`, `fflate`, `mp4-muxer`, `webm-muxer`, `vitest` (`MIT`); `@tauri-apps/api` (`Apache-2.0 OR MIT`).
+- **Pacotes da CLI e MCP (`apps/cli`):** `@jsquash/webp` (`Apache-2.0`), `@modelcontextprotocol/sdk` (`MIT`), `@resvg/resvg-wasm` (`MPL-2.0`), `@expo-google-fonts/archivo-black` (`MIT AND OFL-1.1`), `zod` (`MIT`).
 - **Direitos de Conteúdo:** Os sons do MyInstants e vídeos públicos processados pelo usuário permanecem propriedade de seus respectivos autores.
 
 </details>
