@@ -13,6 +13,7 @@ use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Manager};
 
 const CONSENT_FILE: &str = "library-consent.json";
+const TRASH_DIR: &str = "trash";
 const MAX_THUMB_BYTES: usize = 512 * 1024;
 static LIBRARY_LOCK: Mutex<()> = Mutex::new(());
 
@@ -481,6 +482,21 @@ fn read_catalog(dir: &Path) -> Result<Vec<StoredEntry>, String> {
     Ok(read_catalog_tolerant(dir)?.valid)
 }
 
+fn write_catalog_raw(dir: &Path, items: &[serde_json::Value]) -> Result<(), String> {
+    let raw = serde_json::to_vec_pretty(items).map_err(|err| err.to_string())?;
+    let tmp = dir.join(format!("catalog.{}.tmp", new_id()));
+    let dest = dir.join("catalog.json");
+    if let Err(err) = std::fs::write(&tmp, raw) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err.to_string());
+    }
+    if let Err(err) = replace_file_safely(&tmp, &dest) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err);
+    }
+    Ok(())
+}
+
 fn write_catalog_preserving_unparsed(
     dir: &Path,
     valid: &[StoredEntry],
@@ -491,11 +507,7 @@ fn write_catalog_preserving_unparsed(
         combined.push(serde_json::to_value(entry).map_err(|err| err.to_string())?);
     }
     combined.extend(extra_raw.iter().cloned());
-    let raw = serde_json::to_vec_pretty(&combined).map_err(|err| err.to_string())?;
-    let tmp = dir.join(format!("catalog.{}.tmp", new_id()));
-    let dest = dir.join("catalog.json");
-    std::fs::write(&tmp, raw).map_err(|err| err.to_string())?;
-    replace_file_safely(&tmp, &dest)
+    write_catalog_raw(dir, &combined)
 }
 
 fn write_catalog(dir: &Path, entries: &[StoredEntry]) -> Result<(), String> {
@@ -990,8 +1002,31 @@ pub fn touch(root: &Path, id: &str) -> Result<(), String> {
     write_catalog(&dir, &entries)
 }
 
-pub fn delete_entry(root: &Path, id: &str) -> Result<(), String> {
-    let _guard = lock()?;
+fn stage_file(path: &Path, trash: &Path, label: &str) -> Result<Option<PathBuf>, String> {
+    if !path.is_file() {
+        return Ok(None);
+    }
+    std::fs::create_dir_all(trash).map_err(|err| err.to_string())?;
+    let staged = trash.join(format!("{}-{label}", new_id()));
+    match std::fs::rename(path, &staged) {
+        Ok(()) => Ok(Some(staged)),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(err.to_string()),
+    }
+}
+
+fn restore_staged(staged: &[(PathBuf, PathBuf)]) -> Result<(), String> {
+    for (original, temp) in staged.iter().rev() {
+        if temp.is_file() {
+            std::fs::rename(temp, original).map_err(|err| err.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+type CatalogCommit<'a> = &'a dyn Fn(&Path, &[serde_json::Value]) -> Result<(), String>;
+
+fn delete_entry_with(root: &Path, id: &str, commit: CatalogCommit<'_>) -> Result<(), String> {
     if read_consent(root) != "accepted" {
         return Ok(());
     }
@@ -1000,44 +1035,65 @@ pub fn delete_entry(root: &Path, id: &str) -> Result<(), String> {
     }
     let dir = library_dir(root);
     let raw_items = read_catalog_raw_items(&dir)?;
-    let mut removed_file: Option<String> = None;
-    let mut removed_thumb: Option<String> = None;
     let mut remaining = Vec::with_capacity(raw_items.len());
+    let mut targets: Vec<(PathBuf, String)> = Vec::new();
+    let mut found = false;
     for item in raw_items {
-        let item_id = item.get("id").and_then(|v| v.as_str());
-        if item_id == Some(id) {
-            if let Ok(entry) = serde_json::from_value::<StoredEntry>(item.clone()) {
-                removed_file = Some(entry.file_name);
-                removed_thumb = entry.thumb_file_name;
-            }
+        if item.get("id").and_then(|v| v.as_str()) != Some(id) {
+            remaining.push(item);
             continue;
         }
-        remaining.push(item);
+        found = true;
+        if let Some(name) = item
+            .get("fileName")
+            .and_then(|v| v.as_str())
+            .filter(|name| is_safe_file_name(name))
+        {
+            targets.push((dir.join("files").join(name), name.to_string()));
+        }
+        if let Some(name) = item
+            .get("thumbFileName")
+            .and_then(|v| v.as_str())
+            .filter(|name| is_safe_file_name(name))
+        {
+            targets.push((dir.join("thumbs").join(name), name.to_string()));
+        }
+    }
+    if !found {
+        return Ok(());
     }
 
-    let raw = serde_json::to_vec_pretty(&remaining).map_err(|err| err.to_string())?;
-    let tmp = dir.join(format!("catalog.{}.tmp", new_id()));
-    let dest = dir.join("catalog.json");
-    std::fs::write(&tmp, raw).map_err(|err| err.to_string())?;
-    replace_file_safely(&tmp, &dest)?;
-
-    if let Some(file_name) = removed_file {
-        if is_safe_file_name(&file_name) {
-            let path = dir.join("files").join(file_name);
-            if path.is_file() {
-                std::fs::remove_file(path).map_err(|err| err.to_string())?;
+    let trash = dir.join(TRASH_DIR);
+    let mut staged: Vec<(PathBuf, PathBuf)> = Vec::new();
+    for (path, label) in targets {
+        match stage_file(&path, &trash, &label) {
+            Ok(Some(staged_path)) => staged.push((path, staged_path)),
+            Ok(None) => {}
+            Err(err) => {
+                return match restore_staged(&staged) {
+                    Ok(()) => Err(err),
+                    Err(restore_err) => Err(format!("{err}; restore-failed: {restore_err}")),
+                };
             }
         }
     }
-    if let Some(thumb_name) = removed_thumb {
-        if is_safe_file_name(&thumb_name) {
-            let path = dir.join("thumbs").join(thumb_name);
-            if path.is_file() {
-                let _ = std::fs::remove_file(path);
-            }
-        }
+
+    if let Err(err) = commit(&dir, &remaining) {
+        restore_staged(&staged)
+            .map_err(|restore_err| format!("{err}; restore-failed: {restore_err}"))?;
+        return Err(err);
     }
+
+    for (_, staged_path) in &staged {
+        let _ = std::fs::remove_file(staged_path);
+    }
+    let _ = std::fs::remove_dir(&trash);
     Ok(())
+}
+
+pub fn delete_entry(root: &Path, id: &str) -> Result<(), String> {
+    let _guard = lock()?;
+    delete_entry_with(root, id, &write_catalog_raw)
 }
 
 pub fn toggle_favorite(root: &Path, id: &str, favorite: bool) -> Result<Option<LibraryEntryDto>, String> {
@@ -1585,6 +1641,219 @@ mod tests {
         let after = list(&root).unwrap();
         assert_eq!(after.len(), 1);
         assert_eq!(after[0].id, valid.id);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn temp_catalog_files(dir: &Path) -> Vec<PathBuf> {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+            .filter(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with("catalog.") && name.ends_with(".tmp"))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn deletion_removes_media_thumbnail_and_only_the_target_entry() {
+        let root = scratch_dir("delete-success");
+        set_consent(&root, "accepted").unwrap();
+        let doomed = put_bytes(
+            &root,
+            b"doomed",
+            "doomed.png",
+            "png",
+            None,
+            None,
+            None,
+            false,
+            Some(b"doomed-thumb"),
+            Some("image/webp"),
+        )
+        .unwrap();
+        let kept = put_bytes(
+            &root,
+            b"kept",
+            "kept.png",
+            "png",
+            None,
+            None,
+            None,
+            false,
+            Some(b"kept-thumb"),
+            Some("image/webp"),
+        )
+        .unwrap();
+        let dir = library_dir(&root);
+        let media = dir.join("files").join(format!("{}.png", doomed.id));
+        let thumb = dir.join("thumbs").join(format!("{}.webp", doomed.id));
+        let kept_media = dir.join("files").join(format!("{}.png", kept.id));
+        let kept_thumb = dir.join("thumbs").join(format!("{}.webp", kept.id));
+        assert!(media.is_file() && thumb.is_file());
+
+        delete_entry(&root, &doomed.id).unwrap();
+
+        assert!(!media.exists());
+        assert!(!thumb.exists());
+        assert!(kept_media.is_file());
+        assert!(kept_thumb.is_file());
+        assert_eq!(
+            get_bytes(&root, &kept.id).unwrap().unwrap().as_slice(),
+            b"kept"
+        );
+        let listed = list(&root).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, kept.id);
+        assert!(temp_catalog_files(&dir).is_empty());
+        assert!(!dir.join(TRASH_DIR).exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn deletion_is_idempotent_when_media_and_thumbnail_are_missing() {
+        let root = scratch_dir("delete-missing-media");
+        set_consent(&root, "accepted").unwrap();
+        let entry = put_bytes(
+            &root,
+            b"missing",
+            "missing.png",
+            "png",
+            None,
+            None,
+            None,
+            false,
+            Some(b"missing-thumb"),
+            Some("image/webp"),
+        )
+        .unwrap();
+        let dir = library_dir(&root);
+        std::fs::remove_file(dir.join("files").join(format!("{}.png", entry.id))).unwrap();
+        std::fs::remove_file(dir.join("thumbs").join(format!("{}.webp", entry.id))).unwrap();
+
+        delete_entry(&root, &entry.id).unwrap();
+        delete_entry(&root, &entry.id).unwrap();
+
+        assert!(list(&root).unwrap().is_empty());
+        assert!(temp_catalog_files(&dir).is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn deletion_leaves_catalog_and_files_intact_when_staging_fails() {
+        let root = scratch_dir("delete-staging-failure");
+        set_consent(&root, "accepted").unwrap();
+        let entry = put_bytes(
+            &root,
+            b"staged",
+            "staged.png",
+            "png",
+            None,
+            None,
+            None,
+            false,
+            Some(b"staged-thumb"),
+            Some("image/webp"),
+        )
+        .unwrap();
+        let dir = library_dir(&root);
+        let media = dir.join("files").join(format!("{}.png", entry.id));
+        let thumb = dir.join("thumbs").join(format!("{}.webp", entry.id));
+        std::fs::write(dir.join(TRASH_DIR), b"not-a-directory").unwrap();
+
+        let err = delete_entry(&root, &entry.id).unwrap_err();
+        assert!(!err.is_empty());
+
+        assert!(media.is_file());
+        assert!(thumb.is_file());
+        let listed = list(&root).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, entry.id);
+        assert!(temp_catalog_files(&dir).is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn deletion_restores_staged_files_when_catalog_commit_fails() {
+        let root = scratch_dir("delete-commit-failure");
+        set_consent(&root, "accepted").unwrap();
+        let entry = put_bytes(
+            &root,
+            b"rollback",
+            "rollback.png",
+            "png",
+            None,
+            None,
+            None,
+            false,
+            Some(b"rollback-thumb"),
+            Some("image/webp"),
+        )
+        .unwrap();
+        let dir = library_dir(&root);
+        let media = dir.join("files").join(format!("{}.png", entry.id));
+        let thumb = dir.join("thumbs").join(format!("{}.webp", entry.id));
+
+        let err = delete_entry_with(&root, &entry.id, &|_, _| {
+            Err("catalog-write-failed".to_string())
+        })
+        .unwrap_err();
+        assert_eq!(err, "catalog-write-failed");
+
+        assert!(media.is_file());
+        assert!(thumb.is_file());
+        assert_eq!(
+            get_bytes(&root, &entry.id).unwrap().unwrap().as_slice(),
+            b"rollback"
+        );
+        let listed = list(&root).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, entry.id);
+        let trash = dir.join(TRASH_DIR);
+        if trash.is_dir() {
+            assert_eq!(std::fs::read_dir(&trash).unwrap().count(), 0);
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn deletion_rejects_invalid_ids_and_never_deletes_outside_the_library() {
+        let root = scratch_dir("delete-path-traversal");
+        set_consent(&root, "accepted").unwrap();
+        let dir = library_dir(&root);
+
+        for id in ["", "..", "../catalog", "lib/../x", "lib id", "lib\\id"] {
+            assert_eq!(delete_entry(&root, id).unwrap_err(), "invalid-id");
+        }
+
+        let outside_media = dir.join("outside.png");
+        let outside_thumb = dir.join("outside-thumb.png");
+        std::fs::write(&outside_media, b"outside").unwrap();
+        std::fs::write(&outside_thumb, b"outside-thumb").unwrap();
+        let items = vec![serde_json::json!({
+            "id": "lib_escape01",
+            "kind": "image",
+            "format": "png",
+            "sourceName": "escape.png",
+            "byteLength": 7,
+            "contentHash": "hash",
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "lastUsedAt": "2026-01-01T00:00:00.000Z",
+            "fileName": "../outside.png",
+            "thumbFileName": "../outside-thumb.png"
+        })];
+        std::fs::write(
+            dir.join("catalog.json"),
+            serde_json::to_vec_pretty(&items).unwrap(),
+        )
+        .unwrap();
+
+        delete_entry(&root, "lib_escape01").unwrap();
+
+        assert!(outside_media.is_file());
+        assert!(outside_thumb.is_file());
+        assert!(list(&root).unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&root);
     }
 }
