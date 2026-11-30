@@ -1,12 +1,14 @@
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use stiksound_social_import::{is_safe_job_id, JobWorkspace};
 use stiksound_video_engine::VideoAnalysis;
 use tauri::http::{header, Method, Request, Response, StatusCode};
+
+use crate::library;
 
 /// Maximum bytes read per range request chunk (2 MiB) so `<video>` seeking
 /// stays fast while keeping RAM flat and immediately releasing file handles.
@@ -33,6 +35,30 @@ pub fn build_job_media_url(job_id: &str, resource: &str) -> String {
     #[cfg(not(target_os = "windows"))]
     {
         format!("stiksound-job://localhost/{job_id}/{resource}")
+    }
+}
+
+/// Builds the platform-appropriate custom-protocol URL for a saved local library asset.
+pub fn build_library_media_url(entry_id: &str) -> String {
+    #[cfg(target_os = "windows")]
+    {
+        format!("http://stiksound-job.localhost/library/{entry_id}")
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        format!("stiksound-job://localhost/library/{entry_id}")
+    }
+}
+
+/// Builds the platform-appropriate custom-protocol URL for a saved library thumbnail.
+pub fn build_library_thumb_url(entry_id: &str) -> String {
+    #[cfg(target_os = "windows")]
+    {
+        format!("http://stiksound-job.localhost/library-thumb/{entry_id}")
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        format!("stiksound-job://localhost/library-thumb/{entry_id}")
     }
 }
 
@@ -81,11 +107,13 @@ fn empty_response(status: StatusCode) -> Response<Vec<u8>> {
         .unwrap_or_else(|_| Response::new(Vec::new()))
 }
 
-/// Serves registered ephemeral job files (`preview` or `audio`) with HTTP 206 Partial Content
-/// support, opening and closing the underlying OS file handle per chunk so Windows never
-/// holds an open lock when `cleanup_job()` runs.
+/// Serves registered ephemeral job files (`preview` or `audio`) and local library
+/// files (`library/{id}`) with HTTP 206 Partial Content support, opening and closing
+/// the underlying OS file handle per chunk so Windows never holds an open lock when
+/// `cleanup_job()` or `library_delete()` runs.
 pub fn handle_job_protocol(
     registry: &ActiveJobRegistry,
+    library_root: Option<&Path>,
     request: Request<Vec<u8>>,
 ) -> Response<Vec<u8>> {
     let method = request.method().clone();
@@ -95,17 +123,45 @@ pub fn handle_job_protocol(
 
     let path = request.uri().path().trim_start_matches('/');
     let mut parts = path.split('/');
-    let Some(job_id) = parts.next() else {
+    let Some(first) = parts.next() else {
         return empty_response(StatusCode::NOT_FOUND);
     };
-    let Some(resource) = parts.next() else {
+    let Some(second) = parts.next() else {
         return empty_response(StatusCode::NOT_FOUND);
     };
-    if parts.next().is_some() || !is_safe_job_id(job_id) {
+    if parts.next().is_some() {
         return empty_response(StatusCode::FORBIDDEN);
     }
 
-    let resolved: Option<(PathBuf, String)> = {
+    let resolved: Option<(PathBuf, String)> = if first == "library" {
+        if !library::is_safe_library_id(second) {
+            return empty_response(StatusCode::FORBIDDEN);
+        }
+        let Some(root) = library_root else {
+            return empty_response(StatusCode::NOT_FOUND);
+        };
+        match library::resolve_media_file(root, second) {
+            Ok(Some(media)) => Some((media.path, media.mime_type)),
+            Ok(None) => None,
+            Err(_) => return empty_response(StatusCode::INTERNAL_SERVER_ERROR),
+        }
+    } else if first == "library-thumb" {
+        if !library::is_safe_library_id(second) {
+            return empty_response(StatusCode::FORBIDDEN);
+        }
+        let Some(root) = library_root else {
+            return empty_response(StatusCode::NOT_FOUND);
+        };
+        match library::resolve_thumb_file(root, second) {
+            Ok(thumb) => thumb,
+            Err(_) => return empty_response(StatusCode::INTERNAL_SERVER_ERROR),
+        }
+    } else {
+        let job_id = first;
+        let resource = second;
+        if !is_safe_job_id(job_id) {
+            return empty_response(StatusCode::FORBIDDEN);
+        }
         let guard = match registry.lock() {
             Ok(g) => g,
             Err(_) => return empty_response(StatusCode::INTERNAL_SERVER_ERROR),
@@ -277,14 +333,14 @@ mod tests {
             .uri("stiksound-job://localhost/..%2Fetc/preview")
             .body(Vec::new())
             .unwrap();
-        let resp = handle_job_protocol(&reg, req_traversal);
+        let resp = handle_job_protocol(&reg, None, req_traversal);
         assert_eq!(resp.status(), StatusCode::FORBIDDEN);
 
         let req_missing = Request::builder()
             .uri("stiksound-job://localhost/job_abc12345/preview")
             .body(Vec::new())
             .unwrap();
-        let resp2 = handle_job_protocol(&reg, req_missing);
+        let resp2 = handle_job_protocol(&reg, None, req_missing);
         assert_eq!(resp2.status(), StatusCode::NOT_FOUND);
 
         let req_post = Request::builder()
@@ -292,7 +348,7 @@ mod tests {
             .uri("stiksound-job://localhost/job_abc12345/preview")
             .body(Vec::new())
             .unwrap();
-        let resp3 = handle_job_protocol(&reg, req_post);
+        let resp3 = handle_job_protocol(&reg, None, req_post);
         assert_eq!(resp3.status(), StatusCode::METHOD_NOT_ALLOWED);
     }
 
@@ -347,7 +403,7 @@ mod tests {
             .uri(format!("stiksound-job://localhost/{job_id}/preview"))
             .body(Vec::new())
             .unwrap();
-        let resp200 = handle_job_protocol(&reg, req200);
+        let resp200 = handle_job_protocol(&reg, None, req200);
         assert_eq!(resp200.status(), StatusCode::OK);
         assert_eq!(resp200.body(), &payload);
 
@@ -357,7 +413,7 @@ mod tests {
             .header(header::RANGE, "bytes=100-199")
             .body(Vec::new())
             .unwrap();
-        let resp206 = handle_job_protocol(&reg, req206);
+        let resp206 = handle_job_protocol(&reg, None, req206);
         assert_eq!(resp206.status(), StatusCode::PARTIAL_CONTENT);
         assert_eq!(resp206.body(), &payload[100..200]);
 
@@ -367,7 +423,7 @@ mod tests {
             .uri(format!("stiksound-job://localhost/{job_id}/preview"))
             .body(Vec::new())
             .unwrap();
-        let resp_head = handle_job_protocol(&reg, req_head);
+        let resp_head = handle_job_protocol(&reg, None, req_head);
         assert_eq!(resp_head.status(), StatusCode::OK);
         assert!(resp_head.body().is_empty());
         assert_eq!(
@@ -381,11 +437,70 @@ mod tests {
             .header(header::RANGE, "bytes=5000-6000")
             .body(Vec::new())
             .unwrap();
-        let resp416 = handle_job_protocol(&reg, req416);
+        let resp416 = handle_job_protocol(&reg, None, req416);
         assert_eq!(resp416.status(), StatusCode::RANGE_NOT_SATISFIABLE);
 
         // Cleanup works immediately because file handles were dropped per request
         mgr.cleanup_job(&job_id).unwrap();
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn serves_library_assets_and_blocks_invalid_ids() {
+        let reg: ActiveJobRegistry = Arc::new(Mutex::new(HashMap::new()));
+        let root = std::env::temp_dir().join(format!(
+            "stiksound-protocol-lib-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        library::set_consent(&root, "accepted").unwrap();
+        let saved = library::put_bytes(
+            &root,
+            b"GIF89a",
+            "hi.gif",
+            "gif",
+            Some(4),
+            Some(4),
+            None,
+            true,
+            Some(b"thumb-jpg"),
+            Some("image/jpeg"),
+        )
+        .unwrap();
+
+        let req_bad = Request::builder()
+            .uri("stiksound-job://localhost/library/..%2Fcatalog.json")
+            .body(Vec::new())
+            .unwrap();
+        assert_eq!(
+            handle_job_protocol(&reg, Some(&root), req_bad).status(),
+            StatusCode::FORBIDDEN
+        );
+
+        let req_ok = Request::builder()
+            .uri(format!("stiksound-job://localhost/library/{}", saved.id))
+            .body(Vec::new())
+            .unwrap();
+        let resp = handle_job_protocol(&reg, Some(&root), req_ok);
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(resp.body().as_slice(), b"GIF89a");
+        assert_eq!(
+            resp.headers().get(header::CONTENT_TYPE).unwrap(),
+            "image/gif"
+        );
+
+        let req_thumb = Request::builder()
+            .uri(format!("stiksound-job://localhost/library-thumb/{}", saved.id))
+            .body(Vec::new())
+            .unwrap();
+        let thumb_resp = handle_job_protocol(&reg, Some(&root), req_thumb);
+        assert_eq!(thumb_resp.status(), StatusCode::OK);
+        assert_eq!(thumb_resp.body().as_slice(), b"thumb-jpg");
+        assert_eq!(
+            thumb_resp.headers().get(header::CONTENT_TYPE).unwrap(),
+            "image/jpeg"
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

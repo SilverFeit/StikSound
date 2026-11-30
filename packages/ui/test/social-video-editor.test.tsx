@@ -597,4 +597,64 @@ describe("StikSound 2.0 Social Video Editor UI", () => {
       expect(screen.getByText(/desktop/i)).toBeTruthy();
     });
   });
+
+  it("imports Instagram photo posts as static stickers and keeps the audio field ready", async () => {
+    const fakeJpeg = [0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46];
+    const photoJob: ImportedVideoJob = {
+      ...makeJob({
+        job_id: "ig-photo-job",
+        preview_url: "",
+        audio_url: null
+      }),
+      media_kind: "image",
+      image_bytes: fakeJpeg,
+      image_file_name: "instagram-DgQV0hQoohk.jpg"
+    };
+
+    const socialBridge: SocialVideoBridge = {
+      getExtractorStatus: vi.fn(async () => ({
+        available: true,
+        source: "managed" as const,
+        ffmpeg_available: true,
+        ffmpeg_source: "managed" as const
+      })),
+      installExtractor: vi.fn(async () => ({ available: true, source: "managed" as const })),
+      importSocialUrl: vi.fn(async () => photoJob),
+      importLocalVideo: vi.fn(async () => photoJob),
+      cancelJob: vi.fn(async () => undefined),
+      cleanupAllJobs: vi.fn(async () => undefined),
+      commitSticker: vi.fn(async () => ({
+        webp_bytes: new Uint8Array(),
+        duration_ms: 1000,
+        audio_mode: "none" as const,
+        size_bytes: 100,
+        frame_count: 10
+      })),
+      exportVideo: vi.fn(async () => new Uint8Array())
+    };
+
+    render(
+      <StikSoundMinimalApp
+        engine={createMockEngine()}
+        shell={{
+          socialVideo: socialBridge,
+          saveArtifact: async () => undefined,
+          fetchAudioFromUrl: async () => ({ bytes: new Uint8Array(), filename: "s.mp3" })
+        }}
+        initialLocale="es"
+        checkForUpdate={false}
+      />
+    );
+
+    fireEvent.click(screen.getByTestId("open-social-video-btn"));
+    const input = await screen.findByTestId("social-url-input");
+    fireEvent.change(input, { target: { value: "https://www.instagram.com/p/DgQV0hQoohk/" } });
+    fireEvent.click(screen.getByTestId("social-url-submit-btn"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("status-banner").textContent).toContain("Foto importada como sticker");
+    });
+    expect(screen.queryByTestId("social-video-editor")).toBeNull();
+    expect(screen.getByTestId("myinstants-url-input")).toBeTruthy();
+  });
 });

@@ -75,10 +75,18 @@ impl Resolve for PublicIpResolver {
                 }
             }
 
-            let iter: Addrs = Box::new(addrs.into_iter());
+            // Prefer IPv4 over IPv6 so dual-stack hosts don't stall on blackholed ISP IPv6 routes
+            let mut ordered = addrs;
+            sort_addrs_prefer_ipv4(&mut ordered);
+
+            let iter: Addrs = Box::new(ordered.into_iter());
             Ok(iter)
         })
     }
+}
+
+fn sort_addrs_prefer_ipv4(addrs: &mut [SocketAddr]) {
+    addrs.sort_by_key(|a| a.is_ipv6());
 }
 
 /// Builds a `reqwest::Client` pinned to `PublicIpResolver` with manual redirect handling.
@@ -131,5 +139,14 @@ mod tests {
             let ip = IpAddr::from_str(raw).unwrap();
             assert!(!is_disallowed_ip(ip), "expected {raw} to be allowed");
         }
+    }
+
+    #[test]
+    fn sorts_ipv4_before_ipv6_for_dual_stack_resilience() {
+        let v6: SocketAddr = "[2a03:2880:f38e:22:face:b00c:0:4420]:443".parse().unwrap();
+        let v4: SocketAddr = "57.144.84.34:443".parse().unwrap();
+        let mut addrs = vec![v6, v4];
+        sort_addrs_prefer_ipv4(&mut addrs);
+        assert_eq!(addrs, vec![v4, v6]);
     }
 }

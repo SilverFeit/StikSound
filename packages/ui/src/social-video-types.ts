@@ -69,6 +69,9 @@ export interface ImportedVideoJob {
   waveform_mins?: number[] | null;
   waveform_maxs?: number[] | null;
   source_size_bytes: number;
+  media_kind?: "video" | "image";
+  image_bytes?: number[] | Uint8Array | null;
+  image_file_name?: string | null;
 }
 
 export interface CommitVideoStickerParams {

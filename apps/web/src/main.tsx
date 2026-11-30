@@ -9,6 +9,7 @@ import {
   WebMediaEngine
 } from "@stiksound/media-web";
 import {
+  createIndexedDbLibraryStore,
   StikSoundMinimalApp,
   type ShareOutcome,
   type ShellBridge,
@@ -101,7 +102,8 @@ const shell: ShellBridge = {
     openStream: openCameraStream,
     startRecording: startCameraVideoRecording,
     capturePhoto: captureCameraPhotoPng
-  }
+  },
+  library: createIndexedDbLibraryStore()
 };
 
 const webLabels: Record<LocaleCode, Partial<UiLabels>> = {

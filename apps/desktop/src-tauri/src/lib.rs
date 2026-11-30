@@ -1,5 +1,7 @@
+mod library;
 mod protocol;
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 #[cfg(target_os = "windows")]
 use std::fs;
@@ -18,10 +20,11 @@ use stiksound_image_engine::{
 };
 use stiksound_project_store::atomic_publish_file;
 use stiksound_social_import::{
-    build_dns_pinned_client, classify_social_url, retrieve_local_video,
-    retrieve_social_video_via_ytdlp, sniff_video_container, ExtractorToolStatus,
-    ImportProgressEvent, JobState, JobWorkspace, SocialPlatform, SocialVideoMetadata,
-    TemporaryWorkspaceManager, ToolManager, MAX_SOURCE_VIDEO_BYTES,
+    build_dns_pinned_client, classify_social_url, retrieve_instagram_public_photo,
+    retrieve_local_video, retrieve_social_video_via_ytdlp, sniff_video_container,
+    ExtractorToolStatus, ImportProgressEvent, JobState, JobWorkspace, SocialImportError,
+    SocialPlatform, SocialVideoMetadata, TemporaryWorkspaceManager, ToolManager,
+    MAX_SOURCE_VIDEO_BYTES,
 };
 use stiksound_video_engine::{
     analyze_video_file, extract_original_audio_wav, extract_rgba_frames_512,
@@ -64,13 +67,50 @@ fn decode_percent_header(raw: &str) -> String {
     String::from_utf8(out).unwrap_or_else(|_| raw.to_string())
 }
 
-fn extract_raw_ipc_bytes<'a>(request: &'a Request<'_>) -> Result<&'a [u8], String> {
-    match request.body() {
-        InvokeBody::Raw(bytes) => Ok(bytes.as_slice()),
-        InvokeBody::Json(_) => Err(
-            "package-invalid: Expected raw binary IPC payload instead of JSON array".to_string(),
-        ),
+fn decode_ipc_body<'a>(body: &'a InvokeBody) -> Result<Cow<'a, [u8]>, String> {
+    match body {
+        InvokeBody::Raw(bytes) => Ok(Cow::Borrowed(bytes.as_slice())),
+        InvokeBody::Json(value) => match value {
+            serde_json::Value::Array(items) => {
+                let mut out = Vec::with_capacity(items.len());
+                for item in items {
+                    let b = item
+                        .as_u64()
+                        .and_then(|n| u8::try_from(n).ok())
+                        .ok_or_else(|| "encode-failed: Invalid byte in JSON IPC array".to_string())?;
+                    out.push(b);
+                }
+                Ok(Cow::Owned(out))
+            }
+            serde_json::Value::Object(map) => {
+                let mut out = vec![0u8; map.len()];
+                let mut seen = 0usize;
+                for (k, v) in map {
+                    let idx: usize = k.parse().map_err(|_| {
+                        "encode-failed: Expected binary IPC payload".to_string()
+                    })?;
+                    if idx >= out.len() {
+                        return Err("encode-failed: Out-of-bounds byte index in IPC payload".to_string());
+                    }
+                    let b = v
+                        .as_u64()
+                        .and_then(|n| u8::try_from(n).ok())
+                        .ok_or_else(|| "encode-failed: Invalid byte value in IPC payload".to_string())?;
+                    out[idx] = b;
+                    seen += 1;
+                }
+                if seen != out.len() {
+                    return Err("encode-failed: Incomplete typed-array IPC payload".to_string());
+                }
+                Ok(Cow::Owned(out))
+            }
+            _ => Err("encode-failed: Expected binary IPC payload".to_string()),
+        },
     }
+}
+
+fn extract_raw_ipc_bytes<'a>(request: &'a Request<'_>) -> Result<Cow<'a, [u8]>, String> {
+    decode_ipc_body(request.body())
 }
 
 fn extract_ipc_header(request: &Request<'_>, name: &str) -> Option<String> {
@@ -134,6 +174,12 @@ pub struct ImportedVideoJobDto {
     pub waveform_mins: Option<Vec<f32>>,
     pub waveform_maxs: Option<Vec<f32>>,
     pub source_size_bytes: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media_kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_bytes: Option<Vec<u8>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_file_name: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -276,13 +322,13 @@ async fn cmd_fetch_myinstants(url: String) -> Result<Response, String> {
 #[tauri::command]
 fn cmd_probe_image(request: Request<'_>) -> Result<ImageProbeInfo, String> {
     let bytes = extract_raw_ipc_bytes(&request)?;
-    probe_image(bytes).map_err(|e| e.to_string())
+    probe_image(bytes.as_ref()).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 fn cmd_probe_audio(request: Request<'_>) -> Result<AudioProbeInfo, String> {
     let bytes = extract_raw_ipc_bytes(&request)?;
-    probe_audio(bytes).map_err(|e| e.to_string())
+    probe_audio(bytes.as_ref()).map_err(|e| e.to_string())
 }
 
 fn resolve_ffmpeg_for_app_with_source(
@@ -429,6 +475,9 @@ async fn finalize_imported_video_job(
         waveform_mins,
         waveform_maxs,
         source_size_bytes: size_bytes,
+        media_kind: Some("video".to_string()),
+        image_bytes: None,
+        image_file_name: None,
     })
 }
 
@@ -527,6 +576,75 @@ async fn cmd_import_social_video(
     .await
     {
         Ok(r) => r,
+        Err(SocialImportError::UnsupportedResource(orig_msg))
+            if initial.platform == SocialPlatform::Instagram =>
+        {
+            let _ = on_progress.send(ImportProgressEvent {
+                job_id: job_id.clone(),
+                state: "DOWNLOADING".to_string(),
+                downloaded_bytes: 0,
+                total_bytes: None,
+                percent: Some(50.0),
+                eta_seconds: None,
+                message: Some("Loading public Instagram photo".to_string()),
+            });
+            let photo_res = retrieve_instagram_public_photo(&initial).await;
+            if let Ok(mut flags) = state.cancel_flags.lock() {
+                flags.remove(&job_id);
+            }
+            let _ = state.workspace_mgr.cleanup_job(&job_id);
+            match photo_res {
+                Ok(photo) => {
+                    let size_bytes = photo.bytes.len() as u64;
+                    let _ = on_progress.send(ImportProgressEvent {
+                        job_id: job_id.clone(),
+                        state: "VALIDATING".to_string(),
+                        downloaded_bytes: size_bytes,
+                        total_bytes: Some(size_bytes),
+                        percent: Some(100.0),
+                        eta_seconds: Some(0),
+                        message: Some("Photo ready".to_string()),
+                    });
+                    return Ok(ImportedVideoJobDto {
+                        job_id,
+                        preview_url: String::new(),
+                        audio_url: None,
+                        analysis: VideoAnalysis {
+                            container: "image".to_string(),
+                            duration_ms: 0,
+                            coded_width: 0,
+                            coded_height: 0,
+                            rotation_deg: 0,
+                            display_width: 0,
+                            display_height: 0,
+                            aspect_ratio: 1.0,
+                            fps_num: 0,
+                            fps_den: 1,
+                            effective_fps: 0.0,
+                            is_vfr: false,
+                            pix_fmt: "rgb24".to_string(),
+                            video_codec: "image".to_string(),
+                            bitrate_bps: None,
+                            has_audio: false,
+                            audio_streams_count: 0,
+                            audio_codec: None,
+                            audio_sample_rate: None,
+                            audio_duration_ms: None,
+                        },
+                        metadata: photo.metadata,
+                        waveform_mins: None,
+                        waveform_maxs: None,
+                        source_size_bytes: size_bytes,
+                        media_kind: Some("image".to_string()),
+                        image_bytes: Some(photo.bytes),
+                        image_file_name: Some(photo.file_name),
+                    });
+                }
+                Err(_) => {
+                    return Err(SocialImportError::UnsupportedResource(orig_msg).to_string());
+                }
+            }
+        }
         Err(e) => {
             if let Ok(mut flags) = state.cancel_flags.lock() {
                 flags.remove(&job_id);
@@ -577,7 +695,7 @@ async fn cmd_import_local_video_bytes(
     if (bytes.len() as u64) > MAX_SOURCE_VIDEO_BYTES {
         return Err("file-too-large: Video exceeds 100 MiB size limit".to_string());
     }
-    let container = sniff_video_container(bytes).ok_or_else(|| {
+    let container = sniff_video_container(bytes.as_ref()).ok_or_else(|| {
         "unsupported-video: Unrecognized video container bytes (expected MP4, MOV, or WebM)"
             .to_string()
     })?;
@@ -586,7 +704,7 @@ async fn cmd_import_local_video_bytes(
 
     let workspace = state.workspace_mgr.create_job().map_err(|e| e.to_string())?;
     let source_path = workspace.source_dir.join(format!("source.{container}"));
-    if let Err(e) = tokio::fs::write(&source_path, bytes).await {
+    if let Err(e) = tokio::fs::write(&source_path, bytes.as_ref()).await {
         let _ = state.workspace_mgr.cleanup_job(&workspace.job_id);
         return Err(format!("encode-failed: Failed to stage local video: {e}"));
     }
@@ -651,7 +769,7 @@ async fn cmd_stage_job_replacement_audio(
             .ok_or_else(|| "package-invalid: Video job not found or already cleaned up".to_string())?
     };
     let dest = job.workspace.processing_dir.join(STAGED_REPLACEMENT_AUDIO_FILE);
-    tokio::fs::write(&dest, bytes)
+    tokio::fs::write(&dest, bytes.as_ref())
         .await
         .map_err(|e| format!("encode-failed: Failed to stage replacement audio: {e}"))?;
     Ok(())
@@ -1058,7 +1176,7 @@ async fn cmd_export_video_job(
 
 #[tauri::command]
 async fn cmd_encode_animated_webp_gif(request: Request<'_>) -> Result<Response, String> {
-    let bytes = extract_raw_ipc_bytes(&request)?.to_vec();
+    let bytes = extract_raw_ipc_bytes(&request)?.into_owned();
     let webp = tokio::task::spawn_blocking(move || {
         let gif_frames = decode_gif_frames_512(&bytes).map_err(|e| e.to_string())?;
         let timed: Vec<RgbaFrame512Timed> = gif_frames
@@ -1097,7 +1215,7 @@ fn cmd_save_export_to_downloads(
         .map_err(|e| e.to_string())?
         .join("StikSound");
     let dest = downloads_dir.join(&safe_name);
-    atomic_publish_file(&dest, bytes).map_err(|e| e.to_string())?;
+    atomic_publish_file(&dest, bytes.as_ref()).map_err(|e| e.to_string())?;
     Ok(dest.to_string_lossy().into_owned())
 }
 
@@ -1110,7 +1228,7 @@ fn cmd_copy_artifact_to_clipboard(request: Request<'_>) -> Result<String, String
 
     let clipboard_dir = std::env::temp_dir().join("StikSoundClipboard");
     let dest = clipboard_dir.join(&safe_name);
-    atomic_publish_file(&dest, bytes).map_err(|e| e.to_string())?;
+    atomic_publish_file(&dest, bytes.as_ref()).map_err(|e| e.to_string())?;
     let dest_str = dest.to_string_lossy().into_owned();
 
     #[cfg(target_os = "windows")]
@@ -1162,6 +1280,178 @@ fn ensure_isolated_webview2_data_dir() {
     }
 }
 
+fn extract_video_thumb_jpeg(ffmpeg_bin: &Path, source_path: &Path) -> Option<Vec<u8>> {
+    let temp_dir = std::env::temp_dir();
+    let thumb_path = temp_dir.join(format!(
+        "stiksound-thumb-{}-{}.jpg",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    let mut cmd = std::process::Command::new(ffmpeg_bin);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    cmd.args([
+        "-y",
+        "-ss",
+        "0.1",
+        "-i",
+    ])
+    .arg(source_path)
+    .args([
+        "-vframes",
+        "1",
+        "-vf",
+        "scale=256:256:force_original_aspect_ratio=decrease",
+        "-q:v",
+        "6",
+    ])
+    .arg(&thumb_path)
+    .stdin(std::process::Stdio::null())
+    .stdout(std::process::Stdio::null())
+    .stderr(std::process::Stdio::null());
+
+    let ok = cmd.status().map(|s| s.success()).unwrap_or(false);
+    let bytes = if ok {
+        std::fs::read(&thumb_path).ok().filter(|b| !b.is_empty())
+    } else {
+        None
+    };
+    let _ = std::fs::remove_file(&thumb_path);
+    bytes
+}
+
+#[tauri::command]
+async fn library_put_job_source(
+    app: tauri::AppHandle,
+    state: State<'_, AppImportState>,
+    job_id: String,
+    source_name: String,
+) -> Result<library::LibraryEntryDto, String> {
+    if !stiksound_social_import::is_safe_job_id(&job_id) {
+        return Err("invalid-job-id".to_string());
+    }
+    let (source_path, format, width, height, duration_ms) = {
+        let jobs = state.jobs.lock().map_err(|_| "library-locked".to_string())?;
+        let record = jobs.get(&job_id).ok_or_else(|| "missing-job".to_string())?;
+        (
+            record.source_path.clone(),
+            record.analysis.container.clone(),
+            record.analysis.display_width,
+            record.analysis.display_height,
+            record.analysis.duration_ms,
+        )
+    };
+    let ffmpeg_bin =
+        resolve_ffmpeg_for_app(state.resource_dir.as_deref(), &state.tool_mgr)
+            .ok()
+            .map(|(ff, _)| ff);
+    let root = library::data_root(&app);
+    tauri::async_runtime::spawn_blocking(move || {
+        let thumb_bytes = ffmpeg_bin
+            .as_deref()
+            .and_then(|ff| extract_video_thumb_jpeg(ff, &source_path));
+        let thumb_mime = thumb_bytes.as_ref().map(|_| "image/jpeg".to_string());
+        library::put_copied_file(
+            &root,
+            &source_path,
+            library::CopiedFileMeta {
+                source_name,
+                format,
+                width: Some(width),
+                height: Some(height),
+                duration_ms: Some(duration_ms),
+                thumb_bytes,
+                thumb_mime,
+            },
+        )
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
+#[tauri::command]
+async fn library_open_video_job(
+    app: tauri::AppHandle,
+    state: State<'_, AppImportState>,
+    id: String,
+) -> Result<ImportedVideoJobDto, String> {
+    let root = library::data_root(&app);
+    let lookup_id = id.clone();
+    let media = tauri::async_runtime::spawn_blocking(move || {
+        library::resolve_media_file(&root, &lookup_id)
+    })
+    .await
+    .map_err(|err| err.to_string())??
+    .ok_or_else(|| "missing-library-file".to_string())?;
+
+    if media.kind != "video" {
+        return Err("unsupported-video: Selected library entry is not a video".to_string());
+    }
+
+    let (ffmpeg_bin, ffprobe_bin) =
+        resolve_ffmpeg_for_app(state.resource_dir.as_deref(), &state.tool_mgr)?;
+
+    let workspace = state.workspace_mgr.create_job().map_err(|e| e.to_string())?;
+    let container = match media.format.as_str() {
+        "mov" => "mov",
+        "webm" => "webm",
+        _ => "mp4",
+    };
+    let source_path = workspace.source_dir.join(format!("source.{container}"));
+    let size_bytes = match tokio::fs::copy(&media.path, &source_path).await {
+        Ok(len) if len > 0 => len,
+        Ok(_) => {
+            let _ = state.workspace_mgr.cleanup_job(&workspace.job_id);
+            return Err("unsupported-video: Selected video file is empty".to_string());
+        }
+        Err(e) => {
+            let _ = state.workspace_mgr.cleanup_job(&workspace.job_id);
+            return Err(format!("encode-failed: Failed to stage library video: {e}"));
+        }
+    };
+
+    let title = Path::new(&media.source_name)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .map(|s| s.chars().take(120).collect());
+
+    let metadata = SocialVideoMetadata {
+        platform: SocialPlatform::Local,
+        original_url: None,
+        resolved_url: None,
+        video_id: None,
+        author: None,
+        title,
+        thumbnail_url: None,
+        duration_ms: None,
+        width: None,
+        height: None,
+        fps: None,
+        video_codec: None,
+        has_audio: None,
+        audio_codec: None,
+        available_heights: vec![],
+    };
+
+    finalize_imported_video_job(
+        &state,
+        workspace,
+        source_path,
+        container,
+        size_bytes,
+        metadata,
+        &ffmpeg_bin,
+        &ffprobe_bin,
+    )
+    .await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     #[cfg(target_os = "windows")]
@@ -1171,8 +1461,9 @@ pub fn run() {
     let protocol_registry = jobs_registry.clone();
 
     tauri::Builder::default()
-        .register_uri_scheme_protocol("stiksound-job", move |_ctx, request| {
-            handle_job_protocol(&protocol_registry, request)
+        .register_uri_scheme_protocol("stiksound-job", move |ctx, request| {
+            let root = library::data_root(ctx.app_handle());
+            handle_job_protocol(&protocol_registry, Some(&root), request)
         })
         .setup(move |app| {
             let cache_base = app
@@ -1237,7 +1528,25 @@ pub fn run() {
             cmd_cleanup_all_video_jobs,
             cmd_commit_video_sticker,
             cmd_export_video_job,
-            cmd_encode_animated_webp_gif
+            cmd_encode_animated_webp_gif,
+            library::library_status,
+            library::library_set_consent,
+            library::library_set_auto_save,
+            library::library_list,
+            library::library_put,
+            library::library_get,
+            library::library_touch,
+            library::library_delete,
+            library::library_toggle_favorite,
+            library::library_rename_entry,
+            library::library_list_collections,
+            library::library_create_collection,
+            library::library_rename_collection,
+            library::library_delete_collection,
+            library::library_set_entry_collections,
+            library::library_open_folder,
+            library_put_job_source,
+            library_open_video_job
         ])
         .run(tauri::generate_context!())
         .expect("error while running StikSound desktop application");
@@ -1284,5 +1593,50 @@ mod tests {
         assert_eq!(container_to_mime("mp4"), "video/mp4");
         assert_eq!(container_to_mime("mov"), "video/quicktime");
         assert_eq!(container_to_mime("webm"), "video/webm");
+    }
+
+    #[test]
+    fn tauri_csp_allows_binary_ipc_protocol() {
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let csp = conf["app"]["security"]["csp"].as_str().unwrap();
+        let connect_src = csp
+            .split(';')
+            .map(str::trim)
+            .find(|d| d.starts_with("connect-src "))
+            .expect("CSP must declare connect-src");
+        assert!(
+            connect_src.contains("ipc:"),
+            "connect-src must allow ipc: for macOS/Linux binary IPC: {connect_src}"
+        );
+        assert!(
+            connect_src.contains("http://ipc.localhost"),
+            "connect-src must allow http://ipc.localhost for Windows WebView2 binary IPC: {connect_src}"
+        );
+        assert!(
+            connect_src.contains("https://ipc.localhost"),
+            "connect-src must allow https://ipc.localhost: {connect_src}"
+        );
+    }
+
+    #[test]
+    fn decodes_raw_and_json_fallback_ipc_byte_payloads() {
+        let raw = InvokeBody::Raw(vec![0x89, 0x50, 0x4E, 0x47]);
+        let decoded_raw = decode_ipc_body(&raw).unwrap();
+        assert!(matches!(decoded_raw, Cow::Borrowed(_)));
+        assert_eq!(decoded_raw.as_ref(), &[0x89, 0x50, 0x4E, 0x47]);
+
+        let json_arr = InvokeBody::Json(serde_json::json!([137, 80, 78, 71]));
+        assert_eq!(decode_ipc_body(&json_arr).unwrap().as_ref(), &[0x89, 0x50, 0x4E, 0x47]);
+
+        let json_typed_obj =
+            InvokeBody::Json(serde_json::json!({ "0": 137, "1": 80, "2": 78, "3": 71 }));
+        assert_eq!(
+            decode_ipc_body(&json_typed_obj).unwrap().as_ref(),
+            &[0x89, 0x50, 0x4E, 0x47]
+        );
+
+        let invalid = InvokeBody::Json(serde_json::json!({ "bad": "payload" }));
+        assert!(decode_ipc_body(&invalid).is_err());
     }
 }

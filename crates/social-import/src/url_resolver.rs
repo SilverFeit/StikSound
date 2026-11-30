@@ -138,7 +138,7 @@ pub fn classify_social_url(raw: &str) -> Result<ResolvedSocialUrl, SocialImportE
                 [_, id] => (None, *id),
                 [_, k, id] => {
                     let kl = k.to_ascii_lowercase();
-                    if matches!(kl.as_str(), "reel" | "reels" | "p") {
+                    if matches!(kl.as_str(), "reel" | "reels" | "p" | "r" | "v") {
                         (Some(kl), *id)
                     } else {
                         return Err(SocialImportError::UnsupportedResource(format!(
@@ -152,7 +152,7 @@ pub fn classify_social_url(raw: &str) -> Result<ResolvedSocialUrl, SocialImportE
                     ))
                 }
             };
-            if !is_valid_id_token(id, 4, 32) {
+            if !is_valid_id_token(id, 4, 64) {
                 return Err(SocialImportError::UnsupportedResource(
                     "Invalid Instagram share identifier".to_string(),
                 ));
@@ -320,6 +320,29 @@ pub fn classify_social_url(raw: &str) -> Result<ResolvedSocialUrl, SocialImportE
     )))
 }
 
+/// Unwraps an Instagram login-wall redirect like
+/// `https://www.instagram.com/accounts/login/?next=%2Freel%2FDegylmhxHMw%2F`
+/// when `next` points directly to a valid public Instagram post/reel URL.
+fn unwrap_instagram_login_next(login_url: &Url) -> Option<ResolvedSocialUrl> {
+    let next_val = login_url
+        .query_pairs()
+        .find(|(k, _)| k == "next")
+        .map(|(_, v)| v.into_owned())?;
+    let candidate = if next_val.starts_with("https://") {
+        next_val
+    } else if next_val.starts_with('/') {
+        format!("https://www.instagram.com{next_val}")
+    } else {
+        return None;
+    };
+    let classified = classify_social_url(&candidate).ok()?;
+    if classified.platform == SocialPlatform::Instagram && !classified.is_short_link {
+        Some(classified)
+    } else {
+        None
+    }
+}
+
 /// Resolves shortened Instagram `/share/` and TikTok `vm.`/`vt.`/`/t/` URLs safely using
 /// manual redirect hopping (`<= MAX_SOCIAL_REDIRECTS`) and `PublicIpResolver` DNS pinning.
 pub async fn resolve_short_link(
@@ -342,18 +365,26 @@ pub async fn resolve_short_link(
         .map_err(|_| SocialImportError::UrlRejected("Invalid canonical URL".to_string()))?;
 
     for hop in 0..=MAX_SOCIAL_REDIRECTS {
-        let resp = client
-            .head(current.as_str())
-            .send()
-            .await
-            .map_err(|e| {
+        let mut resp = match client.head(current.as_str()).send().await {
+            Ok(r) => r,
+            Err(e) => {
                 let msg = e.to_string();
                 if msg.contains("url-rejected") {
-                    SocialImportError::UrlRejected(msg)
-                } else {
-                    SocialImportError::RemoteUnavailable(format!("Redirect probe failed: {msg}"))
+                    return Err(SocialImportError::UrlRejected(msg));
                 }
-            })?;
+                // Transient probe error on an already-allowlisted short link: let yt-dlp resolve it
+                return Ok(initial.clone());
+            }
+        };
+
+        // Some CDN edges ignore or reject HEAD on /share/ links; retry with GET (headers only)
+        if !resp.status().is_redirection() {
+            if let Ok(get_resp) = client.get(current.as_str()).send().await {
+                if get_resp.status().is_redirection() {
+                    resp = get_resp;
+                }
+            }
+        }
 
         let status = resp.status();
         if status.is_redirection() {
@@ -373,8 +404,16 @@ pub async fn resolve_short_link(
                 .join(loc)
                 .map_err(|_| SocialImportError::UrlRejected("Malformed redirect URL".to_string()))?;
 
-            // Detect login wall redirect explicitly
+            // Detect login wall redirect; unwrap public post/reel target if carried in `?next=`
             if next_url.path().starts_with("/accounts/login") || next_url.path() == "/login" {
+                if initial.platform == SocialPlatform::Instagram {
+                    if let Some(unwrapped) = unwrap_instagram_login_next(&next_url) {
+                        return Ok(ResolvedSocialUrl {
+                            original_url: initial.original_url.clone(),
+                            ..unwrapped
+                        });
+                    }
+                }
                 return Err(SocialImportError::AuthRequired(
                     "Platform redirected short link to login page".to_string(),
                 ));
@@ -397,7 +436,7 @@ pub async fn resolve_short_link(
             continue;
         }
 
-        // Some short-link endpoints ignore HEAD; keep original canonical URL for extractor fallback
+        // Some short-link endpoints ignore redirects; keep original canonical URL for extractor fallback
         break;
     }
 
@@ -418,6 +457,18 @@ mod tests {
 
         let ig_share = classify_social_url("https://instagram.com/share/reel/BAKE12345/").unwrap();
         assert!(ig_share.is_short_link);
+
+        let ig_share_plain = classify_social_url("https://www.instagram.com/share/F-0oiluGd").unwrap();
+        assert!(ig_share_plain.is_short_link);
+        assert_eq!(ig_share_plain.canonical_url, "https://www.instagram.com/share/F-0oiluGd/");
+
+        let login_next = Url::parse(
+            "https://www.instagram.com/accounts/login/?next=%2Freel%2FDegylmhxHMw%2F",
+        )
+        .unwrap();
+        let unwrapped = unwrap_instagram_login_next(&login_next).unwrap();
+        assert_eq!(unwrapped.canonical_url, "https://www.instagram.com/reel/DegylmhxHMw/");
+        assert!(!unwrapped.is_short_link);
 
         let tt = classify_social_url("https://www.tiktok.com/@creator/video/7170520270497680683?t=1").unwrap();
         assert_eq!(tt.platform, SocialPlatform::TikTok);
