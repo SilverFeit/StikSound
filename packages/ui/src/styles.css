@@ -1123,14 +1123,6 @@ textarea {
   color: var(--accent);
 }
 
-.stik-stage-camera-btn {
-  margin-top: 10px;
-  border: 1px solid rgba(37, 211, 102, 0.55);
-  background: rgba(37, 211, 102, 0.14);
-  color: #dcfce7;
-  font-weight: 600;
-}
-
 .stik-camera-modal {
   max-width: 390px;
   display: flex;

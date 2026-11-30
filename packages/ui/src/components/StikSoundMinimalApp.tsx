@@ -1937,22 +1937,6 @@ function inferVideoMimeType(bytes: Uint8Array, name: string): string {
               <div className="stik-plus-icon">+</div>
               <p className="stik-empty-title">{copy.stickerDropTitle}</p>
               <p className="stik-empty-hint">{copy.stickerDropHint}</p>
-              {shell.camera && (
-                <button
-                  type="button"
-                  data-testid="stage-camera-btn"
-                  className="stik-pill-btn stik-stage-camera-btn"
-                  disabled={isBusy}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    stopPlayback();
-                    cancelRecording();
-                    setCameraModalOpen(true);
-                  }}
-                >
-                  {copy.cameraBtn}
-                </button>
-              )}
             </div>
           ) : (
             <div className="stik-preview-box">

@@ -529,8 +529,8 @@ describe("StikSoundMinimalApp UI", () => {
       />
     );
 
-    expect(screen.getByTestId("open-camera-btn")).toBeTruthy();
-    fireEvent.click(screen.getByTestId("stage-camera-btn"));
+    expect(screen.queryByTestId("stage-camera-btn")).toBeNull();
+    fireEvent.click(screen.getByTestId("open-camera-btn"));
     await waitFor(() => expect(screen.getByTestId("camera-capture-modal")).toBeTruthy());
     await waitFor(() => expect((screen.getByTestId("camera-record-btn") as HTMLButtonElement).disabled).toBe(false));
 
