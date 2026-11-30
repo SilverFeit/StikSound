@@ -347,7 +347,7 @@ pub fn build_ytdlp_download_args(
         "-S".to_string(),
         "vcodec:h264,res:1080,ext:mp4:m4a".to_string(),
         "-f".to_string(),
-        "best[ext=mp4][vcodec!=bytevc2][height<=1080]/best[ext=mp4][vcodec!=bytevc2]/bestvideo[ext=mp4][vcodec!=bytevc2][height<=1080]+bestaudio[ext=m4a]/best[vcodec!=bytevc2]/best".to_string(),
+        "best[ext=mp4][vcodec!=none][vcodec!=bytevc2][height<=1080]/best[ext=mp4][vcodec!=none][vcodec!=bytevc2]/bestvideo[ext=mp4][vcodec!=none][vcodec!=bytevc2][height<=1080]+bestaudio[ext=m4a]/bestvideo[vcodec!=none][vcodec!=bytevc2][height<=1080]+bestaudio/best[vcodec!=none][vcodec!=bytevc2]/best[vcodec!=none]".to_string(),
         "--merge-output-format".to_string(),
         "mp4".to_string(),
         "-P".to_string(),
@@ -495,7 +495,7 @@ pub async fn retrieve_social_video_via_ytdlp(
         return Err(classify_ytdlp_stderr(&stderr_text));
     }
 
-    // Locate downloaded video file in workspace.source_dir (ignoring .info.json / .part)
+    // Locate downloaded video file in workspace.source_dir (ignoring .info.json / .part / non-video sidecars)
     let mut found_video: Option<PathBuf> = None;
     let mut info_json_path: Option<PathBuf> = None;
     if let Ok(entries) = fs::read_dir(&workspace.source_dir) {
@@ -505,9 +505,23 @@ pub async fn retrieve_social_video_via_ytdlp(
                 continue;
             }
             let name = p.file_name().and_then(|n| n.to_str()).unwrap_or_default();
-            if name.ends_with(".info.json") {
+            let lower = name.to_ascii_lowercase();
+            if lower.ends_with(".info.json") {
                 info_json_path = Some(p);
-            } else if !name.ends_with(".part") && !name.ends_with(".ytdl") {
+            } else if lower.ends_with(".part")
+                || lower.ends_with(".ytdl")
+                || lower.ends_with(".m4a")
+                || lower.ends_with(".jpg")
+                || lower.ends_with(".jpeg")
+                || lower.ends_with(".png")
+                || lower.ends_with(".webp")
+            {
+                continue;
+            } else if lower.ends_with(".mp4")
+                || lower.ends_with(".mov")
+                || lower.ends_with(".webm")
+                || found_video.is_none()
+            {
                 found_video = Some(p);
             }
         }
