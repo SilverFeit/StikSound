@@ -14,9 +14,18 @@ use crate::error::SocialImportError;
 
 const MAX_TOOL_ARCHIVE_BYTES: usize = 90 * 1024 * 1024;
 const MAX_FFMPEG_ARCHIVE_BYTES: usize = 220 * 1024 * 1024;
-/// Official LGPLv2.1+ FFmpeg release channel (shared builds, user-replaceable DLLs).
-const FFMPEG_BUILDS_BASE_URL: &str =
-    "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/latest";
+/// Official LGPLv2.1+ FFmpeg archived end-of-month release (immutable tag + pinned SHA-256,
+/// shared builds with user-replaceable DLLs). Never pulls the floating `latest` tag by default.
+pub const PINNED_FFMPEG_RELEASE_TAG: &str = "autobuild-2026-10-31-12-59";
+pub const PINNED_FFMPEG_WIN64_ASSET: &str = "ffmpeg-N-128227-g4811625b5f-win64-lgpl-shared.zip";
+pub const PINNED_FFMPEG_WIN64_SHA256: &str =
+    "df0064c654faad1537cbf31c399cd93d3aaf6147e23de094a62884ecd480a6bf";
+pub const PINNED_FFMPEG_WINARM64_ASSET: &str =
+    "ffmpeg-N-128227-g4811625b5f-winarm64-lgpl-shared.zip";
+pub const PINNED_FFMPEG_WINARM64_SHA256: &str =
+    "0f868457e9e56c09d8c1d5d22b66348b69d8f20e558e90e71968dd24639fc5e1";
+const FFMPEG_RELEASES_ROOT_URL: &str =
+    "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download";
 /// Pinned official `yt-dlp` release tag so upstream extractor updates are deliberate and reproducible.
 pub const PINNED_YTDLP_VERSION: &str = "2026.11.23";
 const ALLOWED_TOOL_HOSTS: &[&str] = &[
@@ -24,6 +33,58 @@ const ALLOWED_TOOL_HOSTS: &[&str] = &[
     "objects.githubusercontent.com",
     "release-assets.githubusercontent.com",
 ];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PinnedFfmpegRelease {
+    pub tag: String,
+    pub asset_name: String,
+    pub pinned_sha256: Option<String>,
+}
+
+/// Resolves the Windows LGPL FFmpeg release tag, archive filename, and hardcoded SHA-256.
+/// Uses the immutable archived release by default; allows deliberate overrides only when BOTH
+/// `STIKSOUND_FFMPEG_TAG` and `STIKSOUND_FFMPEG_ASSET` are provided with safe characters.
+pub fn resolve_ffmpeg_release(is_arm64: bool) -> PinnedFfmpegRelease {
+    if let (Ok(raw_tag), Ok(raw_asset)) = (
+        std::env::var("STIKSOUND_FFMPEG_TAG"),
+        std::env::var("STIKSOUND_FFMPEG_ASSET"),
+    ) {
+        let tag = raw_tag.trim();
+        let asset = raw_asset.trim();
+        let safe_tag = !tag.is_empty()
+            && tag.len() <= 64
+            && tag != "latest"
+            && tag
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+        let safe_asset = !asset.is_empty()
+            && asset.len() <= 128
+            && asset.ends_with(".zip")
+            && asset
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+        if safe_tag && safe_asset {
+            return PinnedFfmpegRelease {
+                tag: tag.to_string(),
+                asset_name: asset.to_string(),
+                pinned_sha256: None,
+            };
+        }
+    }
+    if is_arm64 {
+        PinnedFfmpegRelease {
+            tag: PINNED_FFMPEG_RELEASE_TAG.to_string(),
+            asset_name: PINNED_FFMPEG_WINARM64_ASSET.to_string(),
+            pinned_sha256: Some(PINNED_FFMPEG_WINARM64_SHA256.to_string()),
+        }
+    } else {
+        PinnedFfmpegRelease {
+            tag: PINNED_FFMPEG_RELEASE_TAG.to_string(),
+            asset_name: PINNED_FFMPEG_WIN64_ASSET.to_string(),
+            pinned_sha256: Some(PINNED_FFMPEG_WIN64_SHA256.to_string()),
+        }
+    }
+}
 
 /// Resolves the `yt-dlp` release version to install, honoring `STIKSOUND_YTDLP_VERSION`
 /// when formatted strictly as a dotted numeric release tag (e.g. `2026.11.23`).
@@ -225,6 +286,11 @@ impl ToolManager {
         }
     }
 
+    /// Resolves the `yt-dlp` binary strictly preferring deliberate/pinned installations:
+    /// 1. Explicit `STIKSOUND_YTDLP` override (`"env"`)
+    /// 2. Managed SHA-256-verified pinned binary under `app_data_dir/tools/yt-dlp` (`"managed"`)
+    /// 3. System `PATH` binary (`"system"`) ONLY when `STIKSOUND_ALLOW_SYSTEM_YTDLP=1` is explicitly set,
+    ///    so an unpinned ambient `yt-dlp` on PATH never silently preempts installing the pinned release.
     pub fn resolve_ytdlp_binary(&self) -> Option<(PathBuf, &'static str)> {
         if let Ok(explicit) = std::env::var("STIKSOUND_YTDLP") {
             let trimmed = explicit.trim();
@@ -239,12 +305,18 @@ impl ToolManager {
         if managed.is_file() {
             return Some((managed, "managed"));
         }
-        if let Some(sys) = find_on_path(if cfg!(target_os = "windows") {
-            "yt-dlp.exe"
-        } else {
-            "yt-dlp"
-        }) {
-            return Some((sys, "system"));
+        let allow_system = std::env::var("STIKSOUND_ALLOW_SYSTEM_YTDLP")
+            .ok()
+            .map(|v| matches!(v.trim(), "1" | "true" | "TRUE" | "yes"))
+            .unwrap_or(false);
+        if allow_system {
+            if let Some(sys) = find_on_path(if cfg!(target_os = "windows") {
+                "yt-dlp.exe"
+            } else {
+                "yt-dlp"
+            }) {
+                return Some((sys, "system"));
+            }
         }
         None
     }
@@ -358,8 +430,8 @@ impl ToolManager {
         Ok(self.status().await)
     }
 
-    /// Opt-in download of official LGPLv2.1+ FFmpeg/FFprobe shared binaries on Windows,
-    /// verified via `checksums.sha256` from `FFmpeg-Builds/FFmpeg-Builds`.
+    /// Opt-in download of pinned official LGPLv2.1+ FFmpeg/FFprobe shared binaries on Windows,
+    /// verified against both the release `checksums.sha256` manifest and the pinned SHA-256 digest.
     pub async fn install_managed_ffmpeg(&self) -> Result<(PathBuf, PathBuf), SocialImportError> {
         if !cfg!(target_os = "windows") {
             return Err(SocialImportError::ExtractorUnavailable(
@@ -368,14 +440,10 @@ impl ToolManager {
             ));
         }
 
-        let asset_name = if cfg!(target_arch = "aarch64") {
-            "ffmpeg-master-latest-winarm64-lgpl-shared.zip"
-        } else {
-            "ffmpeg-master-latest-win64-lgpl-shared.zip"
-        };
-
-        let sums_url = format!("{FFMPEG_BUILDS_BASE_URL}/checksums.sha256");
-        let asset_url = format!("{FFMPEG_BUILDS_BASE_URL}/{asset_name}");
+        let release = resolve_ffmpeg_release(cfg!(target_arch = "aarch64"));
+        let base_url = format!("{FFMPEG_RELEASES_ROOT_URL}/{}", release.tag);
+        let sums_url = format!("{base_url}/checksums.sha256");
+        let asset_url = format!("{base_url}/{}", release.asset_name);
 
         let sums_bytes =
             download_allowlisted_asset(&sums_url, 256 * 1024, Duration::from_secs(60)).await?;
@@ -388,7 +456,16 @@ impl ToolManager {
             Duration::from_secs(300),
         )
         .await?;
-        verify_sha256_manifest(&sums_text, asset_name, &archive_bytes)?;
+        verify_sha256_manifest(&sums_text, &release.asset_name, &archive_bytes)?;
+        if let Some(pinned_hash) = &release.pinned_sha256 {
+            let actual = sha256_hex(&archive_bytes);
+            if actual != *pinned_hash {
+                return Err(SocialImportError::RemoteUnavailable(format!(
+                    "Pinned SHA-256 mismatch for {}: expected {pinned_hash}, got {actual}",
+                    release.asset_name
+                )));
+            }
+        }
 
         let staging = self
             .tools_root
@@ -677,6 +754,49 @@ mod tests {
         let resolved = resolve_ytdlp_download_version();
         assert_eq!(resolved, PINNED_YTDLP_VERSION);
         assert!(resolved.chars().all(|c| c.is_ascii_digit() || c == '.'));
+    }
+
+    #[test]
+    fn resolves_immutable_pinned_ffmpeg_release_with_sha256_not_latest() {
+        let win64 = resolve_ffmpeg_release(false);
+        assert_eq!(win64.tag, PINNED_FFMPEG_RELEASE_TAG);
+        assert_ne!(win64.tag, "latest");
+        assert!(!win64.asset_name.contains("latest"));
+        assert_eq!(win64.asset_name, PINNED_FFMPEG_WIN64_ASSET);
+        assert_eq!(win64.pinned_sha256.as_deref(), Some(PINNED_FFMPEG_WIN64_SHA256));
+        assert_eq!(PINNED_FFMPEG_WIN64_SHA256.len(), 64);
+
+        let winarm64 = resolve_ffmpeg_release(true);
+        assert_eq!(winarm64.tag, PINNED_FFMPEG_RELEASE_TAG);
+        assert_eq!(winarm64.asset_name, PINNED_FFMPEG_WINARM64_ASSET);
+        assert_eq!(winarm64.pinned_sha256.as_deref(), Some(PINNED_FFMPEG_WINARM64_SHA256));
+        assert_eq!(PINNED_FFMPEG_WINARM64_SHA256.len(), 64);
+    }
+
+    #[test]
+    fn resolve_ytdlp_prefers_managed_over_ambient_path_by_default() {
+        let tmp = std::env::temp_dir().join(format!("stiksound_ytdlp_pin_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        let mgr = ToolManager::new(tmp.clone());
+
+        // Without managed binary and without STIKSOUND_ALLOW_SYSTEM_YTDLP, does not silently bind PATH
+        if std::env::var_os("STIKSOUND_YTDLP").is_none()
+            && std::env::var_os("STIKSOUND_ALLOW_SYSTEM_YTDLP").is_none()
+        {
+            assert!(mgr.resolve_ytdlp_binary().is_none());
+        }
+
+        // Once managed binary exists, it resolves as "managed"
+        let managed_bin = mgr.managed_ytdlp_binary();
+        fs::create_dir_all(managed_bin.parent().unwrap()).unwrap();
+        fs::write(&managed_bin, b"stub").unwrap();
+        if std::env::var_os("STIKSOUND_YTDLP").is_none() {
+            let (path, source) = mgr.resolve_ytdlp_binary().unwrap();
+            assert_eq!(path, managed_bin);
+            assert_eq!(source, "managed");
+        }
+        let _ = fs::remove_dir_all(&tmp);
     }
 
     #[test]

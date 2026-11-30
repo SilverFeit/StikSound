@@ -60,8 +60,10 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $baseUrl = "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/latest"
-          $asset = "ffmpeg-master-latest-win64-lgpl-shared.zip"
+          $releaseTag = "autobuild-2026-10-31-12-59"
+          $baseUrl = "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/$releaseTag"
+          $asset = "ffmpeg-N-128227-g4811625b5f-win64-lgpl-shared.zip"
+          $pinnedHash = "df0064c654faad1537cbf31c399cd93d3aaf6147e23de094a62884ecd480a6bf"
           $workDir = Join-Path $env:RUNNER_TEMP "stiksound-ffmpeg"
           New-Item -ItemType Directory -Force -Path $workDir | Out-Null
           $sumsPath = Join-Path $workDir "checksums.sha256"
@@ -78,8 +80,8 @@ jobs:
             throw "Missing SHA-256 entry for $asset in checksums.sha256"
           }
           $actualHash = (Get-FileHash -Algorithm SHA256 -Path $zipPath).Hash.ToLowerInvariant()
-          if ($actualHash -ne $expectedHash) {
-            throw "SHA-256 mismatch for ${asset}: expected $expectedHash, got $actualHash"
+          if ($actualHash -ne $expectedHash -or $actualHash -ne $pinnedHash) {
+            throw "SHA-256 mismatch for ${asset}: expected $pinnedHash / $expectedHash, got $actualHash"
           }
 
           $extractDir = Join-Path $workDir "extracted"

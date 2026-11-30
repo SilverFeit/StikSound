@@ -30,19 +30,20 @@ Você pode usar o **StikSound diretamente no navegador** sem instalar nada (func
 >
 > **Quer colar links diretos do MyInstants?** Por regras de segurança dos navegadores (CORS), o MyInstants bloqueia downloads diretos a partir de páginas web estáticas. Para usar links do MyInstants diretamente, **instale** o [App de Desktop (Windows/macOS) ou a Extensão do Chrome](https://github.com/SilverFeit/StikSound/releases/latest) — ou baixe o MP3 do MyInstants antes e selecione-o na versão web.
 
-| Recurso | 🌐 Versão Web (GitHub Pages) | 💻 App Desktop / 🧩 Extensão Chrome | ⌨️ CLI / 🤖 MCP Local |
-| --- | :---: | :---: | :---: |
-| **Instalação necessária** | ❌ Nenhuma ([abrir agora](https://silverfeit.github.io/StikSound/)) | ✅ [Baixar release](https://github.com/SilverFeit/StikSound/releases/latest) | ✅ `StikSound-*-cli.zip` + Node 22 e FFmpeg |
-| **Processamento 100% local** | ✅ | ✅ | ✅ |
-| **Stickers PNG / JPG / WebP / GIF** | ✅ | ✅ | ✅ |
-| **Vídeos curtos (`MP4`, `MOV`, `WebM`) como sticker** | ✅ | — | ✅ |
-| **Stickers gerados a partir de texto (`--text`)** | — | — | ✅ |
-| **Seletor de duração `5s \| 10s`** | ✅ | ✅ | ✅ |
-| **Áudios locais baixados** | ✅ | ✅ | ✅ |
-| **Colar links diretos do MyInstants** | ❌ *(baixe o MP3 antes)* | ✅ | ✅ |
-| **Buscar sons no MyInstants (`search`)** | — | — | ✅ |
-| **WebM com transparência** | ❌ *(apenas MP4 na web/celular)* | ✅ | ✅ |
-| **Integração com assistentes de IA (MCP)** | — | — | ✅ *(Claude, Gemini, Codex, Cursor, VS Code)* |
+| Recurso | 🌐 Versão Web (GitHub Pages) | 🧩 Extensão Chrome | 💻 App Desktop (2.0) | ⌨️ CLI / 🤖 MCP Local |
+| --- | :---: | :---: | :---: | :---: |
+| **Instalação necessária** | ❌ Nenhuma ([abrir agora](https://silverfeit.github.io/StikSound/)) | ✅ [Baixar zip](https://github.com/SilverFeit/StikSound/releases/latest) | ✅ [Instalador Win/macOS](https://github.com/SilverFeit/StikSound/releases/latest) | ✅ `StikSound-*-cli.zip` + Node 22 e FFmpeg |
+| **Processamento 100% local** | ✅ | ✅ | ✅ | ✅ |
+| **Stickers PNG / JPG / WebP / GIF** | ✅ | ✅ | ✅ | ✅ |
+| **Vídeos locais (`MP4`, `MOV`, `WebM`) e câmera** | ✅ *(motor web)* | ✅ *(câmera/mic)* | ✅ *(editor 2.0 + FFmpeg)* | ✅ |
+| **Links públicos do Instagram / TikTok** | ❌ *(apenas Desktop)* | ❌ *(apenas Desktop)* | ✅ *(`yt-dlp` fixado opcional)* | — |
+| **WebP animado WhatsApp (`<= 500 KiB`)** | — | — | ✅ | — |
+| **Stickers gerados a partir de texto (`--text`)** | — | — | — | ✅ |
+| **Seletor de duração `5s \| 10s`** | ✅ | ✅ | ✅ | ✅ |
+| **Áudios locais e gravação de microfone** | ✅ | ✅ | ✅ | ✅ *(arquivos)* |
+| **Colar links diretos do MyInstants** | ❌ *(baixe o MP3 antes)* | ✅ | ✅ | ✅ |
+| **WebM com transparência** | ❌ *(apenas MP4 na web/celular)* | ✅ | ✅ | ✅ |
+| **Integração com assistentes de IA (MCP)** | — | — | — | ✅ *(Claude, Gemini, Codex, Cursor, VS Code)* |
 
 ---
 
@@ -83,7 +84,7 @@ O StikSound combina **uma imagem quadrada** e **um trecho de áudio** em um arqu
 O StikSound inclui uma **CLI multiplataforma** (`macOS`, `Windows`, `Linux`) com um **servidor MCP (Model Context Protocol) local integrado** (`stiksound mcp`) para criar figurinhas pelo terminal ou conversando com seu assistente de IA, mantendo todo o processamento local.
 
 > [!NOTE]
-> Desktop, Extensão Chrome e Web **não incluem nem exigem FFmpeg**. A CLI é distribuída em separado (`StikSound-*-cli.zip`) e requer **Node.js 22+** e **FFmpeg**. Veja detalhes completos em [apps/cli/README.md](apps/cli/README.md).
+> **Web e Extensão Chrome** não incluem nem exigem FFmpeg ou `yt-dlp`. No **StikSound 2.0**, o **App Desktop** utiliza **FFmpeg** (no Windows o instalador inclui binários LGPL compartilhados fixados por SHA-256 e oferece download gerenciado; no macOS usa o FFmpeg do sistema ou `STIKSOUND_FFMPEG`) para o editor de vídeo 2.0 e WebP animado, além de um **`yt-dlp` opcional fixado** (verificado por SHA-256, sem cookies) exclusivamente para links públicos de Instagram e TikTok. A CLI é distribuída em separado (`StikSound-*-cli.zip`) e requer **Node.js 22+** e **FFmpeg**. Veja detalhes completos em [apps/cli/README.md](apps/cli/README.md).
 
 ### Tools disponíveis no servidor MCP local
 
@@ -183,7 +184,7 @@ cargo test --workspace --exclude stiksound-desktop
 ### Windows e macOS
 1. Acesse [**Releases**](https://github.com/SilverFeit/StikSound/releases/latest).
 2. Baixe o instalador ou executável da sua plataforma (`windows-x64` ou `macos-universal`).
-3. Abra o StikSound — não requer FFmpeg nem ferramentas externas. *(No macOS, clique com o botão direito → **Abrir** se aparecer o aviso de desenvolvedor não verificado).*
+3. Abra o StikSound. O fluxo clássico de imagem/GIF + áudio funciona imediatamente; o **editor de vídeo 2.0** (vídeos locais, câmera e links públicos de Instagram/TikTok — **exclusivos do Desktop**) usa **FFmpeg** (build LGPL fixado por SHA-256 no Windows; FFmpeg do sistema ou `STIKSOUND_FFMPEG` no macOS) e um **`yt-dlp` opcional** instalado sob demanda com verificação SHA-256. *(No macOS, clique com o botão direito → **Abrir** se aparecer o aviso de desenvolvedor não verificado).*
 
 ### Extensão Chrome / Edge / Brave
 1. Baixe `StikSound-*-chrome-extension.zip` em [**Releases**](https://github.com/SilverFeit/StikSound/releases/latest) e extraia o arquivo.

@@ -122,6 +122,18 @@ export interface SocialVideoBridge {
     onProgress?: (event: VideoImportProgress) => void
   ): Promise<ImportedVideoJob>;
   importLocalVideo(file: File): Promise<ImportedVideoJob>;
+  /**
+   * Streams a local video directly from its filesystem path without serializing bytes through the WebView.
+   */
+  importLocalVideoPath?(
+    path: string,
+    onProgress?: (event: VideoImportProgress) => void
+  ): Promise<ImportedVideoJob>;
+  /**
+   * Subscribes to native OS file-drop events carrying filesystem paths (Desktop/Tauri).
+   * Returns an unsubscribe function.
+   */
+  onNativeVideoDrop?(handler: (path: string) => void): () => void;
   cancelJob(jobId: string): Promise<void>;
   cleanupAllJobs(): Promise<void>;
   commitSticker(params: CommitVideoStickerParams): Promise<CommittedVideoStickerResult>;

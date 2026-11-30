@@ -18,7 +18,11 @@ use std::process::{Command, Stdio};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-pub const MAX_VIDEO_DURATION_MS: u32 = 10_000;
+/// Maximum duration of a single exported sticker clip (5 s or 10 s preset).
+/// Distinct from `MAX_SOURCE_VIDEO_DURATION_MS` (180 s input video cap).
+pub const MAX_STICKER_CLIP_MS: u32 = 10_000;
+#[deprecated(note = "Use MAX_STICKER_CLIP_MS (10s) or MAX_SOURCE_VIDEO_DURATION_MS (180s)")]
+pub const MAX_VIDEO_DURATION_MS: u32 = MAX_STICKER_CLIP_MS;
 pub const MIN_VIDEO_DURATION_MS: u32 = 100;
 pub const STICKER_PX: u32 = 512;
 
@@ -94,16 +98,54 @@ pub fn preferred_h264_encoder() -> &'static str {
     }
 }
 
-/// Ordered MP4 video encoder candidates for the current platform, preferring
-/// OS-native/LGPL H.264 encoders and falling back to `libx264` / `mpeg4` when
-/// the installed FFmpeg build does not include the preferred encoder.
+/// Ordered MP4 H.264 video encoder candidates for the current platform, preferring
+/// OS-native/LGPL H.264 encoders and falling back across H.264 implementations only.
+/// Intentionally excludes `mpeg4` (MPEG-4 Part 2), which is not H.264/AVC and is rejected
+/// by WhatsApp and mobile players.
 pub fn preferred_h264_encoder_candidates() -> &'static [&'static str] {
     if cfg!(target_os = "windows") {
-        &["h264_mf", "libx264", "libopenh264", "mpeg4"]
+        &["h264_mf", "libx264", "libopenh264"]
     } else if cfg!(target_os = "macos") {
-        &["h264_videotoolbox", "libx264", "libopenh264", "mpeg4"]
+        &["h264_videotoolbox", "libx264", "libopenh264"]
     } else {
-        &["libopenh264", "libx264", "mpeg4"]
+        &["libopenh264", "libx264"]
+    }
+}
+
+/// Ordered MP4 audio encoder candidates matching the web engine's AAC -> Opus fallback.
+pub fn preferred_mp4_audio_encoder_candidates() -> &'static [&'static str] {
+    &["aac", "libopus", "opus"]
+}
+
+/// Filters MP4 audio encoder candidates to those supported by `available`, preserving preference order.
+pub fn select_mp4_audio_encoders(available: &HashSet<String>) -> Vec<&'static str> {
+    preferred_mp4_audio_encoder_candidates()
+        .iter()
+        .copied()
+        .filter(|enc| available.contains(*enc))
+        .collect()
+}
+
+/// Picks the highest-priority MP4 audio encoder available in `available`.
+pub fn pick_mp4_audio_encoder(available: &HashSet<String>) -> Option<&'static str> {
+    select_mp4_audio_encoders(available).into_iter().next()
+}
+
+/// Appends FFmpeg audio codec flags for MP4 (`aac` at 128k or `libopus`/`opus` at 64k fallback).
+pub(crate) fn append_mp4_audio_args(args: &mut Vec<String>, audio_encoder: &str) {
+    let bitrate = if audio_encoder == "aac" { "128k" } else { "64k" };
+    args.extend([
+        "-c:a".to_string(),
+        audio_encoder.to_string(),
+        "-b:a".to_string(),
+        bitrate.to_string(),
+        "-ar".to_string(),
+        "48000".to_string(),
+        "-ac".to_string(),
+        "1".to_string(),
+    ]);
+    if audio_encoder == "opus" {
+        args.extend(["-strict".to_string(), "-2".to_string()]);
     }
 }
 
@@ -145,7 +187,7 @@ pub fn pick_h264_encoder(available: &HashSet<String>) -> Option<&'static str> {
     select_h264_encoders(available).into_iter().next()
 }
 
-fn detect_h264_encoders_sync(ffmpeg_bin: &Path) -> Vec<&'static str> {
+fn detect_mp4_encoders_sync(ffmpeg_bin: &Path) -> Result<(Vec<&'static str>, Vec<&'static str>), VideoEngineError> {
     let mut cmd = Command::new(ffmpeg_bin);
     cmd.args(["-hide_banner", "-encoders"])
         .stdin(Stdio::null())
@@ -162,23 +204,37 @@ fn detect_h264_encoders_sync(ffmpeg_bin: &Path) -> Vec<&'static str> {
     if let Ok(output) = cmd.output() {
         if output.status.success() {
             let encoders = parse_ffmpeg_encoders(&String::from_utf8_lossy(&output.stdout));
-            let selected = select_h264_encoders(&encoders);
-            if !selected.is_empty() {
-                return selected;
+            let video = select_h264_encoders(&encoders);
+            if video.is_empty() {
+                return Err(VideoEngineError::EncodeFailed(
+                    "No H.264 video encoder (h264_mf, h264_videotoolbox, libopenh264, or libx264) available in FFmpeg"
+                        .to_string(),
+                ));
             }
+            let audio = select_mp4_audio_encoders(&encoders);
+            let audio = if audio.is_empty() {
+                preferred_mp4_audio_encoder_candidates().to_vec()
+            } else {
+                audio
+            };
+            return Ok((video, audio));
         }
     }
-    preferred_h264_encoder_candidates().to_vec()
+    Ok((
+        preferred_h264_encoder_candidates().to_vec(),
+        preferred_mp4_audio_encoder_candidates().to_vec(),
+    ))
 }
 
 /// Builds a strictly structured FFmpeg argument list (zero shell string interpolation).
 pub fn build_ffmpeg_args(req: &VideoMuxRequest) -> Result<Vec<String>, VideoEngineError> {
-    build_ffmpeg_args_with_video_encoder(req, preferred_h264_encoder())
+    build_ffmpeg_args_with_encoders(req, preferred_h264_encoder(), "aac")
 }
 
-fn build_ffmpeg_args_with_video_encoder(
+pub fn build_ffmpeg_args_with_encoders(
     req: &VideoMuxRequest,
     mp4_video_encoder: &str,
+    mp4_audio_encoder: &str,
 ) -> Result<Vec<String>, VideoEngineError> {
     if req.end_ms <= req.start_ms {
         return Err(VideoEngineError::TrimOutOfRange(
@@ -186,9 +242,9 @@ fn build_ffmpeg_args_with_video_encoder(
         ));
     }
     let duration_ms = req.end_ms - req.start_ms;
-    if duration_ms < MIN_VIDEO_DURATION_MS || duration_ms > MAX_VIDEO_DURATION_MS {
+    if duration_ms < MIN_VIDEO_DURATION_MS || duration_ms > MAX_STICKER_CLIP_MS {
         return Err(VideoEngineError::TrimOutOfRange(format!(
-            "Video duration {duration_ms}ms must be within {MIN_VIDEO_DURATION_MS}..{MAX_VIDEO_DURATION_MS}ms"
+            "Video duration {duration_ms}ms must be within {MIN_VIDEO_DURATION_MS}..{MAX_STICKER_CLIP_MS}ms"
         )));
     }
 
@@ -241,17 +297,9 @@ fn build_ffmpeg_args_with_video_encoder(
                 vf,
                 "-c:v".to_string(),
                 mp4_video_encoder.to_string(),
-                "-c:a".to_string(),
-                "aac".to_string(),
-                "-b:a".to_string(),
-                "128k".to_string(),
-                "-ar".to_string(),
-                "48000".to_string(),
-                "-ac".to_string(),
-                "1".to_string(),
-                "-movflags".to_string(),
-                "+faststart".to_string(),
             ]);
+            append_mp4_audio_args(&mut args, mp4_audio_encoder);
+            args.extend(["-movflags".to_string(), "+faststart".to_string()]);
         }
         VideoContainerProfile::VideoWebmAlpha => {
             let vf = format!(
@@ -291,24 +339,26 @@ fn build_ffmpeg_args_with_video_encoder(
 
 pub fn run_ffmpeg_mux(ffmpeg_bin: &Path, req: &VideoMuxRequest) -> Result<(), VideoEngineError> {
     if req.profile == VideoContainerProfile::VideoMp4 {
-        let candidates = detect_h264_encoders_sync(ffmpeg_bin);
+        let (video_candidates, audio_candidates) = detect_mp4_encoders_sync(ffmpeg_bin)?;
         let mut last_err = None;
-        for encoder in candidates {
-            let args = build_ffmpeg_args_with_video_encoder(req, encoder)?;
-            let status = Command::new(ffmpeg_bin)
-                .args(&args)
-                .status()
-                .map_err(|e| VideoEngineError::EncodeFailed(format!("Failed to start ffmpeg: {e}")))?;
-            if status.success() {
-                return Ok(());
+        for video_enc in &video_candidates {
+            for audio_enc in &audio_candidates {
+                let args = build_ffmpeg_args_with_encoders(req, video_enc, audio_enc)?;
+                let status = Command::new(ffmpeg_bin)
+                    .args(&args)
+                    .status()
+                    .map_err(|e| VideoEngineError::EncodeFailed(format!("Failed to start ffmpeg: {e}")))?;
+                if status.success() {
+                    return Ok(());
+                }
+                let _ = std::fs::remove_file(&req.output_path);
+                last_err = Some(VideoEngineError::EncodeFailed(format!(
+                    "ffmpeg ({video_enc}/{audio_enc}) exited with status {status}"
+                )));
             }
-            let _ = std::fs::remove_file(&req.output_path);
-            last_err = Some(VideoEngineError::EncodeFailed(format!(
-                "ffmpeg ({encoder}) exited with status {status}"
-            )));
         }
         return Err(last_err.unwrap_or_else(|| {
-            VideoEngineError::EncodeFailed("No MP4 video encoder available".to_string())
+            VideoEngineError::EncodeFailed("No H.264 MP4 encoder available".to_string())
         }));
     }
 
@@ -340,9 +390,9 @@ pub fn encode_self_contained_video(
         ));
     }
     let audio_dur_ms = ((pcm_samples.len() as u64 * 1000) / u64::from(sample_rate.max(1))) as u32;
-    if audio_dur_ms < MIN_VIDEO_DURATION_MS || audio_dur_ms > MAX_VIDEO_DURATION_MS {
+    if audio_dur_ms < MIN_VIDEO_DURATION_MS || audio_dur_ms > MAX_STICKER_CLIP_MS {
         return Err(VideoEngineError::TrimOutOfRange(format!(
-            "Audio duration {audio_dur_ms}ms must be within {MIN_VIDEO_DURATION_MS}..{MAX_VIDEO_DURATION_MS}ms"
+            "Audio duration {audio_dur_ms}ms must be within {MIN_VIDEO_DURATION_MS}..{MAX_STICKER_CLIP_MS}ms"
         )));
     }
 
@@ -621,9 +671,20 @@ mod tests {
         assert!(!parsed.contains("="));
         assert!(!parsed.contains("libopenh264"));
 
-        // Matches Ubuntu apt ffmpeg where libopenh264/h264_mf/h264_videotoolbox are absent
+        // Matches Ubuntu apt ffmpeg where libopenh264/h264_mf/h264_videotoolbox are absent;
+        // mpeg4 (MPEG-4 Part 2) must NEVER be selected as an H.264 fallback.
         assert_eq!(pick_h264_encoder(&parsed), Some("libx264"));
-        assert_eq!(select_h264_encoders(&parsed), vec!["libx264", "mpeg4"]);
+        assert_eq!(select_h264_encoders(&parsed), vec!["libx264"]);
+
+        let mpeg4_only: HashSet<String> = ["mpeg4".to_string()].into_iter().collect();
+        assert_eq!(pick_h264_encoder(&mpeg4_only), None);
+        assert!(select_h264_encoders(&mpeg4_only).is_empty());
+
+        // Audio encoder fallback: prefers AAC, falls back to libopus / opus
+        assert_eq!(select_mp4_audio_encoders(&parsed), vec!["aac", "libopus"]);
+        assert_eq!(pick_mp4_audio_encoder(&parsed), Some("aac"));
+        let opus_only: HashSet<String> = ["libopus".to_string()].into_iter().collect();
+        assert_eq!(pick_mp4_audio_encoder(&opus_only), Some("libopus"));
 
         // Prefers platform default first when both platform default and libx264 exist
         let mut with_primary = parsed.clone();
@@ -632,8 +693,21 @@ mod tests {
         assert_eq!(ordered.first().copied(), Some(preferred_h264_encoder()));
         assert!(ordered.contains(&"libx264"));
 
-        // Returns None when no MP4 video encoder is present
+        // Returns None when no MP4 H.264 video encoder is present
         let vp9_only: HashSet<String> = ["libvpx-vp9".to_string()].into_iter().collect();
         assert_eq!(pick_h264_encoder(&vp9_only), None);
+    }
+
+    #[test]
+    fn builds_mp4_args_with_opus_audio_fallback() {
+        let req = sample_req();
+        let args = build_ffmpeg_args_with_encoders(&req, "libx264", "libopus").unwrap();
+        assert!(args.contains(&"libx264".to_string()));
+        assert!(args.contains(&"libopus".to_string()));
+        assert!(args.contains(&"64k".to_string()));
+
+        let native_opus = build_ffmpeg_args_with_encoders(&req, "libx264", "opus").unwrap();
+        assert!(native_opus.contains(&"-strict".to_string()));
+        assert!(native_opus.contains(&"-2".to_string()));
     }
 }

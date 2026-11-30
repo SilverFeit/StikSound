@@ -266,7 +266,7 @@ describe("apps/cli headless commands (no FFmpeg required)", () => {
     expect(cfg.code).toBe(0);
     expect(cfg.stdout).toContain("claude mcp add stiksound");
     expect(cfg.stdout).toContain("/opt/stiksound/cli.mjs");
-    expect(cfg.stdout).toContain(outDir);
+    expect(cfg.stdout).toContain(JSON.stringify(outDir));
 
     let capturedDir: string | undefined;
     const started = await invoke(["mcp", "--output-dir", outDir], {

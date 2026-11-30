@@ -538,6 +538,30 @@ export const StikSoundMinimalApp: React.FC<StikSoundMinimalAppProps> = ({
     [activeVideoJob, videoStartMs, videoEndMs]
   );
 
+function isVideoContainerBytes(bytes: Uint8Array): boolean {
+  if (bytes.length < 12) return false;
+  // WebM EBML header
+  if (bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3) {
+    return true;
+  }
+  // ISO-BMFF MP4/MOV ftyp/moov/mdat/wide/free (excluding audio-only M4A/M4B/M4P)
+  const tag = String.fromCharCode(bytes[4]!, bytes[5]!, bytes[6]!, bytes[7]!);
+  if (tag === "ftyp") {
+    const brand = String.fromCharCode(bytes[8]!, bytes[9]!, bytes[10]!, bytes[11]!);
+    return brand !== "M4A " && brand !== "M4B " && brand !== "M4P ";
+  }
+  return tag === "moov" || tag === "mdat" || tag === "wide" || tag === "free";
+}
+
+function inferVideoMimeType(bytes: Uint8Array, name: string): string {
+  if (bytes.length >= 4 && bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3) {
+    return "video/webm";
+  }
+  if (/\.webm$/i.test(name)) return "video/webm";
+  if (/\.mov$/i.test(name)) return "video/quicktime";
+  return "video/mp4";
+}
+
   const importStickerBytes = useCallback(
     async (
       bytes: Uint8Array,
@@ -545,13 +569,23 @@ export const StikSoundMinimalApp: React.FC<StikSoundMinimalAppProps> = ({
       rawFile?: File,
       options?: { skipRemember?: boolean }
     ): Promise<boolean> => {
-      // On Desktop with socialVideo bridge, route local video files through the FFmpeg ephemeral pipeline
-      if (shell.socialVideo && rawFile && (rawFile.type.startsWith("video/") || /\.(mp4|mov|m4v|webm)$/i.test(name))) {
+      // On Desktop with socialVideo bridge, route all video clips (local files, camera recordings,
+      // pasted videos) through the FFmpeg ephemeral pipeline instead of the classic image flow.
+      const isVideoInput =
+        isVideoContainerBytes(bytes) ||
+        Boolean(rawFile?.type.startsWith("video/")) ||
+        /\.(mp4|mov|m4v|webm)$/i.test(name);
+      if (shell.socialVideo && isVideoInput) {
         setIsBusy(true);
         setErrorMessage(null);
         setStatusMessage(null);
         try {
-          const job = await shell.socialVideo.importLocalVideo(rawFile);
+          const videoFile =
+            rawFile ??
+            new File([bytes.slice().buffer], name || "camera-recording.webm", {
+              type: inferVideoMimeType(bytes, name)
+            });
+          const job = await shell.socialVideo.importLocalVideo(videoFile);
           handleVideoJobImported(job, options);
           return true;
         } catch (err) {
@@ -597,6 +631,29 @@ export const StikSoundMinimalApp: React.FC<StikSoundMinimalAppProps> = ({
       rememberAsset
     ]
   );
+
+  // Desktop native OS file-drop fast path: streams local videos directly from disk via
+  // cmd_import_local_video_path instead of reading up to 100 MiB into WebView memory.
+  useEffect(() => {
+    const bridge = shell.socialVideo;
+    if (!bridge?.onNativeVideoDrop || !bridge.importLocalVideoPath) return;
+    return bridge.onNativeVideoDrop((filePath) => {
+      setIsBusy(true);
+      setErrorMessage(null);
+      setStatusMessage(null);
+      void bridge
+        .importLocalVideoPath!(filePath)
+        .then((job) => {
+          handleVideoJobImported(job);
+        })
+        .catch((err) => {
+          handleError(err);
+        })
+        .finally(() => {
+          setIsBusy(false);
+        });
+    });
+  }, [shell.socialVideo, handleVideoJobImported, handleError]);
 
   const importAudioBytes = useCallback(
     async (bytes: Uint8Array, name: string, options?: { skipRemember?: boolean }): Promise<boolean> => {

@@ -342,6 +342,107 @@ mod tests {
             .unwrap();
         let resp2 = handle_job_protocol(&reg, None, req_missing);
         assert_eq!(resp2.status(), StatusCode::NOT_FOUND);
+
+        let req_post = Request::builder()
+            .method(Method::POST)
+            .uri("stiksound-job://localhost/job_abc12345/preview")
+            .body(Vec::new())
+            .unwrap();
+        let resp3 = handle_job_protocol(&reg, None, req_post);
+        assert_eq!(resp3.status(), StatusCode::METHOD_NOT_ALLOWED);
+    }
+
+    #[test]
+    fn serves_registered_preview_with_200_206_head_and_416() {
+        let base = std::env::temp_dir().join(format!("stiksound_proto_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let mgr = stiksound_social_import::TemporaryWorkspaceManager::new(base.join("ephemeral")).unwrap();
+        let ws = mgr.create_job().unwrap();
+        let job_id = ws.job_id.clone();
+
+        let source_path = ws.source_dir.join("source.mp4");
+        let payload: Vec<u8> = (0..1024u32).map(|i| (i % 251) as u8).collect();
+        std::fs::write(&source_path, &payload).unwrap();
+
+        let reg: ActiveJobRegistry = Arc::new(Mutex::new(HashMap::new()));
+        reg.lock().unwrap().insert(
+            job_id.clone(),
+            ActiveJobRecord {
+                workspace: ws,
+                source_path,
+                source_mime: "video/mp4".to_string(),
+                original_audio_wav: None,
+                analysis: VideoAnalysis {
+                    container: "mp4".to_string(),
+                    duration_ms: 4000,
+                    coded_width: 512,
+                    coded_height: 512,
+                    rotation_deg: 0,
+                    display_width: 512,
+                    display_height: 512,
+                    aspect_ratio: 1.0,
+                    fps_num: 30,
+                    fps_den: 1,
+                    effective_fps: 30.0,
+                    is_vfr: false,
+                    pix_fmt: "yuv420p".to_string(),
+                    video_codec: "h264".to_string(),
+                    bitrate_bps: None,
+                    has_audio: false,
+                    audio_streams_count: 0,
+                    audio_codec: None,
+                    audio_sample_rate: None,
+                    audio_duration_ms: None,
+                },
+                source_size_bytes: payload.len() as u64,
+            },
+        );
+
+        // Full 200 GET
+        let req200 = Request::builder()
+            .uri(format!("stiksound-job://localhost/{job_id}/preview"))
+            .body(Vec::new())
+            .unwrap();
+        let resp200 = handle_job_protocol(&reg, None, req200);
+        assert_eq!(resp200.status(), StatusCode::OK);
+        assert_eq!(resp200.body(), &payload);
+
+        // Partial 206 GET
+        let req206 = Request::builder()
+            .uri(format!("stiksound-job://localhost/{job_id}/preview"))
+            .header(header::RANGE, "bytes=100-199")
+            .body(Vec::new())
+            .unwrap();
+        let resp206 = handle_job_protocol(&reg, None, req206);
+        assert_eq!(resp206.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(resp206.body(), &payload[100..200]);
+
+        // HEAD returns empty body with Content-Length
+        let req_head = Request::builder()
+            .method(Method::HEAD)
+            .uri(format!("stiksound-job://localhost/{job_id}/preview"))
+            .body(Vec::new())
+            .unwrap();
+        let resp_head = handle_job_protocol(&reg, None, req_head);
+        assert_eq!(resp_head.status(), StatusCode::OK);
+        assert!(resp_head.body().is_empty());
+        assert_eq!(
+            resp_head.headers().get(header::CONTENT_LENGTH).unwrap(),
+            "1024"
+        );
+
+        // Out-of-bounds range returns 416
+        let req416 = Request::builder()
+            .uri(format!("stiksound-job://localhost/{job_id}/preview"))
+            .header(header::RANGE, "bytes=5000-6000")
+            .body(Vec::new())
+            .unwrap();
+        let resp416 = handle_job_protocol(&reg, None, req416);
+        assert_eq!(resp416.status(), StatusCode::RANGE_NOT_SATISFIABLE);
+
+        // Cleanup works immediately because file handles were dropped per request
+        mgr.cleanup_job(&job_id).unwrap();
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
