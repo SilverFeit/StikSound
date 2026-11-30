@@ -3,14 +3,20 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use url::Url;
 
+use crate::dns_guard::build_dns_pinned_client;
 use crate::error::{ImportProgressEvent, SocialImportError, SocialPlatform, SocialVideoMetadata};
 use crate::process::{configure_isolated_command, kill_child_tree, scrub_log_line};
 use crate::url_resolver::{resolve_short_link, ResolvedSocialUrl};
 use crate::workspace::{JobState, JobWorkspace, MAX_SOURCE_VIDEO_BYTES};
+
+/// Maximum downloaded size for a public Instagram photo fallback (15 MiB).
+pub const MAX_SOCIAL_IMAGE_BYTES: usize = 15 * 1024 * 1024;
+const MAX_OG_HTML_BYTES: usize = 2 * 1024 * 1024;
 
 /// Sniffs video container magic bytes independently of filename extension.
 /// Excludes audio-only MP4 brands (`M4A `, `M4B `, `M4P `).
@@ -42,6 +48,243 @@ pub struct RetrievedMedia {
     pub size_bytes: u64,
     pub metadata: SocialVideoMetadata,
     pub download_duration_ms: u64,
+}
+
+#[derive(Debug, Clone)]
+pub struct RetrievedSocialImage {
+    pub bytes: Vec<u8>,
+    pub file_name: String,
+    pub metadata: SocialVideoMetadata,
+}
+
+/// Sniffs image container magic bytes independently of filename extension or Content-Type.
+pub fn sniff_image_extension(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        return Some("jpg");
+    }
+    if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
+        return Some("png");
+    }
+    if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        return Some("webp");
+    }
+    None
+}
+
+fn decode_basic_html_entities(raw: &str) -> String {
+    raw.replace("&amp;", "&")
+        .replace("&quot;", "\"")
+        .replace("&#x27;", "'")
+        .replace("&#39;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+}
+
+/// Extracts `content="..."` from an HTML `<meta property="<property>" ...>` tag.
+pub fn extract_og_meta_content(html: &str, property: &str) -> Option<String> {
+    let lower = html.to_ascii_lowercase();
+    let prop_lower = property.to_ascii_lowercase();
+    let mut cursor = 0usize;
+    while let Some(rel_start) = lower[cursor..].find("<meta") {
+        let tag_start = cursor + rel_start;
+        let tag_end = match lower[tag_start..].find('>') {
+            Some(rel_end) => tag_start + rel_end + 1,
+            None => break,
+        };
+        let tag_orig = &html[tag_start..tag_end];
+        let tag_low = &lower[tag_start..tag_end];
+        let double_pat = format!("property=\"{prop_lower}\"");
+        let single_pat = format!("property='{prop_lower}'");
+        if tag_low.contains(&double_pat) || tag_low.contains(&single_pat) {
+            if let Some(content_rel) = tag_low.find("content=") {
+                let val_start = content_rel + "content=".len();
+                let rest = &tag_orig[val_start..];
+                let quote = rest.as_bytes().first().copied();
+                if matches!(quote, Some(b'"') | Some(b'\'')) {
+                    let q = quote.unwrap() as char;
+                    if let Some(end_q) = rest[1..].find(q) {
+                        let raw_val = &rest[1..1 + end_q];
+                        let decoded = decode_basic_html_entities(raw_val.trim());
+                        if !decoded.is_empty() {
+                            return Some(decoded);
+                        }
+                    }
+                }
+            }
+        }
+        cursor = tag_end;
+    }
+    None
+}
+
+/// Validates that an extracted Instagram `og:image` URL is strictly HTTPS on a trusted Meta/IG CDN host.
+pub fn is_allowed_instagram_image_url(raw: &str) -> bool {
+    let Ok(parsed) = Url::parse(raw.trim()) else {
+        return false;
+    };
+    if parsed.scheme() != "https" {
+        return false;
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return false;
+    }
+    if let Some(port) = parsed.port() {
+        if port != 443 {
+            return false;
+        }
+    }
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
+    let h = host.to_ascii_lowercase();
+    if h.parse::<std::net::IpAddr>().is_ok() {
+        return false;
+    }
+    h == "instagram.com"
+        || h.ends_with(".instagram.com")
+        || h.ends_with(".cdninstagram.com")
+        || h.ends_with(".fbcdn.net")
+}
+
+/// Fallback for public Instagram photo posts (including photo+music posts where Instagram
+/// does not expose licensed audio to unauthenticated clients). Downloads the public `og:image`
+/// through the SSRF-hardened DNS-pinned client with zero cookies.
+pub async fn retrieve_instagram_public_photo(
+    initial_url: &ResolvedSocialUrl,
+) -> Result<RetrievedSocialImage, SocialImportError> {
+    if initial_url.platform != SocialPlatform::Instagram {
+        return Err(SocialImportError::UnsupportedResource(
+            "Photo fallback is only supported for public Instagram posts".to_string(),
+        ));
+    }
+
+    let resolved = resolve_short_link(initial_url).await?;
+    let client = build_dns_pinned_client(
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
+        Duration::from_secs(12),
+    )
+    .map_err(|e| {
+        SocialImportError::RemoteUnavailable(format!("Failed to initialize HTTP client: {e}"))
+    })?;
+
+    let page_resp = client
+        .get(&resolved.canonical_url)
+        .header(reqwest::header::ACCEPT, "text/html,application/xhtml+xml")
+        .send()
+        .await
+        .map_err(|e| {
+            SocialImportError::RemoteUnavailable(format!("Failed to fetch Instagram post page: {e}"))
+        })?;
+
+    if !page_resp.status().is_success() {
+        return Err(SocialImportError::UnsupportedResource(format!(
+            "Instagram post page returned HTTP {}",
+            page_resp.status().as_u16()
+        )));
+    }
+
+    let html_bytes = page_resp.bytes().await.map_err(|e| {
+        SocialImportError::RemoteUnavailable(format!("Failed reading Instagram post page: {e}"))
+    })?;
+    let capped_len = html_bytes.len().min(MAX_OG_HTML_BYTES);
+    let html = String::from_utf8_lossy(&html_bytes[..capped_len]);
+
+    let og_image = extract_og_meta_content(&html, "og:image").ok_or_else(|| {
+        SocialImportError::UnsupportedResource(
+            "Instagram post does not expose a public image".to_string(),
+        )
+    })?;
+    if !is_allowed_instagram_image_url(&og_image) {
+        return Err(SocialImportError::UrlRejected(
+            "Instagram image URL failed host allowlist check".to_string(),
+        ));
+    }
+
+    let img_client =
+        build_dns_pinned_client("Mozilla/5.0", Duration::from_secs(15)).map_err(|e| {
+            SocialImportError::RemoteUnavailable(format!("Failed to initialize image client: {e}"))
+        })?;
+    let img_resp = img_client
+        .get(&og_image)
+        .send()
+        .await
+        .map_err(|e| {
+            SocialImportError::RemoteUnavailable(format!("Failed to download Instagram photo: {e}"))
+        })?;
+
+    if !img_resp.status().is_success() {
+        return Err(SocialImportError::RemoteUnavailable(format!(
+            "Instagram photo CDN returned HTTP {}",
+            img_resp.status().as_u16()
+        )));
+    }
+    if let Some(len) = img_resp.content_length() {
+        if len as usize > MAX_SOCIAL_IMAGE_BYTES {
+            return Err(SocialImportError::FileTooLarge(
+                "Instagram photo exceeds 15 MiB size limit".to_string(),
+            ));
+        }
+    }
+
+    let bytes = img_resp
+        .bytes()
+        .await
+        .map_err(|e| {
+            SocialImportError::RemoteUnavailable(format!("Failed reading Instagram photo bytes: {e}"))
+        })?
+        .to_vec();
+
+    if bytes.is_empty() {
+        return Err(SocialImportError::UnsupportedResource(
+            "Downloaded Instagram photo was empty".to_string(),
+        ));
+    }
+    if bytes.len() > MAX_SOCIAL_IMAGE_BYTES {
+        return Err(SocialImportError::FileTooLarge(
+            "Instagram photo exceeds 15 MiB size limit".to_string(),
+        ));
+    }
+
+    let ext = sniff_image_extension(&bytes).ok_or_else(|| {
+        SocialImportError::UnsupportedResource(
+            "Downloaded Instagram asset is not a supported image (JPEG, PNG, or WebP)".to_string(),
+        )
+    })?;
+
+    let title = extract_og_meta_content(&html, "og:title");
+    let safe_id = resolved
+        .resource_id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(40)
+        .collect::<String>();
+    let file_name = if safe_id.is_empty() {
+        format!("instagram-photo.{ext}")
+    } else {
+        format!("instagram-{safe_id}.{ext}")
+    };
+
+    Ok(RetrievedSocialImage {
+        bytes,
+        file_name,
+        metadata: SocialVideoMetadata {
+            platform: SocialPlatform::Instagram,
+            original_url: Some(initial_url.original_url.clone()),
+            resolved_url: Some(resolved.canonical_url),
+            video_id: Some(resolved.resource_id),
+            author: None,
+            title,
+            thumbnail_url: Some(og_image),
+            duration_ms: None,
+            width: None,
+            height: None,
+            fps: None,
+            video_codec: None,
+            has_audio: Some(false),
+            audio_codec: None,
+            available_heights: vec![],
+        },
+    })
 }
 
 /// Streams a local `.mp4`, `.mov`, or `.webm` file into the isolated ephemeral workspace
@@ -727,5 +970,53 @@ mod tests {
         mgr.cleanup_job(&ws.job_id).unwrap();
         assert!(!ws.root_dir.exists());
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn sniffs_jpeg_png_webp_and_rejects_non_images() {
+        assert_eq!(sniff_image_extension(&[0xFF, 0xD8, 0xFF, 0xE0]), Some("jpg"));
+        assert_eq!(
+            sniff_image_extension(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0x00]),
+            Some("png")
+        );
+        assert_eq!(sniff_image_extension(b"RIFF\x24\x00\x00\x00WEBP"), Some("webp"));
+        assert_eq!(sniff_image_extension(b"<html>not an image</html>"), None);
+    }
+
+    #[test]
+    fn extracts_og_image_and_decodes_html_entities() {
+        let html = r#"<html><head>
+            <meta property="og:type" content="article" />
+            <meta property="og:image" content="https://scontent-bog2-2.cdninstagram.com/v/photo.jpg?a=1&amp;b=2" />
+            <meta property="og:title" content="Demo &quot;Quote&quot;" />
+        </head></html>"#;
+        assert_eq!(
+            extract_og_meta_content(html, "og:image").as_deref(),
+            Some("https://scontent-bog2-2.cdninstagram.com/v/photo.jpg?a=1&b=2")
+        );
+        assert_eq!(
+            extract_og_meta_content(html, "og:title").as_deref(),
+            Some("Demo \"Quote\"")
+        );
+        assert_eq!(extract_og_meta_content(html, "og:video"), None);
+    }
+
+    #[test]
+    fn validates_instagram_cdn_image_url_allowlist() {
+        assert!(is_allowed_instagram_image_url(
+            "https://scontent-bog2-2.cdninstagram.com/v/t51.82787-15/pic.jpg"
+        ));
+        assert!(is_allowed_instagram_image_url(
+            "https://instagram.fbog2-1.fna.fbcdn.net/v/pic.jpg"
+        ));
+        assert!(!is_allowed_instagram_image_url(
+            "http://scontent-bog2-2.cdninstagram.com/v/pic.jpg"
+        ));
+        assert!(!is_allowed_instagram_image_url(
+            "https://evil.example.com/pic.jpg"
+        ));
+        assert!(!is_allowed_instagram_image_url(
+            "https://127.0.0.1/pic.jpg"
+        ));
     }
 }

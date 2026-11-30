@@ -70,6 +70,7 @@
   "socialAnalyzingVideo": "Analyse de la vidéo...",
   "socialPlatformDetected": "Détecté : {platform}",
   "socialNoAudioBadge": "La vidéo n'a pas de son original",
+  "socialPhotoImportedToast": "Photo importée comme sticker. La musique Instagram n'est pas publique ; ajoutez le son ci-dessous.",
   "audioModeOriginal": "Original",
   "audioModeReplace": "Remplacer",
   "audioModeNone": "Muet",

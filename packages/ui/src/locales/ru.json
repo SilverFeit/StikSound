@@ -70,6 +70,7 @@
   "socialAnalyzingVideo": "Анализ видео...",
   "socialPlatformDetected": "Обнаружено: {platform}",
   "socialNoAudioBadge": "У видео нет оригинального звука",
+  "socialPhotoImportedToast": "Фото импортировано как стикер. Музыка Instagram недоступна публично — добавьте звук ниже.",
   "audioModeOriginal": "Оригинал",
   "audioModeReplace": "Заменить",
   "audioModeNone": "Без звука",

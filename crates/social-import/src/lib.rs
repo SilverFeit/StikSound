@@ -12,8 +12,10 @@ pub use process::{
     verify_sha256_manifest, ExtractorToolStatus, ToolManager,
 };
 pub use provider::{
-    build_ytdlp_download_args, classify_ytdlp_stderr, parse_ytdlp_metadata_json,
-    retrieve_local_video, retrieve_social_video_via_ytdlp, sniff_video_container, RetrievedMedia,
+    build_ytdlp_download_args, classify_ytdlp_stderr, extract_og_meta_content,
+    is_allowed_instagram_image_url, parse_ytdlp_metadata_json, retrieve_instagram_public_photo,
+    retrieve_local_video, retrieve_social_video_via_ytdlp, sniff_image_extension,
+    sniff_video_container, RetrievedMedia, RetrievedSocialImage, MAX_SOCIAL_IMAGE_BYTES,
 };
 pub use url_resolver::{
     classify_social_url, redact_url_for_log, resolve_short_link, ResolvedSocialUrl,

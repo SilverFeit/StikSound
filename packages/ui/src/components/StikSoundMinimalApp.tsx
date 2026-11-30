@@ -2167,7 +2167,23 @@ function inferVideoMimeType(bytes: Uint8Array, name: string): string {
             platformDetected: copy.socialPlatformDetected,
             ephemeralNotice: copy.socialEphemeralNotice
           }}
-          onImported={handleVideoJobImported}
+          onImported={(job) => {
+            if (job.media_kind === "image" && job.image_bytes && job.image_bytes.length > 0) {
+              setSocialModalOpen(false);
+              const bytes =
+                job.image_bytes instanceof Uint8Array
+                  ? job.image_bytes
+                  : new Uint8Array(job.image_bytes);
+              const fileName = job.image_file_name?.trim() || "instagram-photo.jpg";
+              void importStickerBytes(bytes, fileName).then((ok) => {
+                if (ok) {
+                  setStatusMessage(copy.socialPhotoImportedToast);
+                }
+              });
+              return;
+            }
+            handleVideoJobImported(job);
+          }}
           onClose={() => setSocialModalOpen(false)}
         />
       )}

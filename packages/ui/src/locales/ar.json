@@ -70,6 +70,7 @@
   "socialAnalyzingVideo": "جارٍ تحليل الفيديو...",
   "socialPlatformDetected": "تم التعرف على: {platform}",
   "socialNoAudioBadge": "الفيديو لا يحتوي على صوت أصلي",
+  "socialPhotoImportedToast": "تم استيراد الصورة كملصق. موسيقى إنستغرام غير متاحة للعامة؛ أضف الصوت أدناه.",
   "audioModeOriginal": "الأصلي",
   "audioModeReplace": "استبدال",
   "audioModeNone": "كتم",

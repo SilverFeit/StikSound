@@ -20,10 +20,11 @@ use stiksound_image_engine::{
 };
 use stiksound_project_store::atomic_publish_file;
 use stiksound_social_import::{
-    build_dns_pinned_client, classify_social_url, retrieve_local_video,
-    retrieve_social_video_via_ytdlp, sniff_video_container, ExtractorToolStatus,
-    ImportProgressEvent, JobState, JobWorkspace, SocialPlatform, SocialVideoMetadata,
-    TemporaryWorkspaceManager, ToolManager, MAX_SOURCE_VIDEO_BYTES,
+    build_dns_pinned_client, classify_social_url, retrieve_instagram_public_photo,
+    retrieve_local_video, retrieve_social_video_via_ytdlp, sniff_video_container,
+    ExtractorToolStatus, ImportProgressEvent, JobState, JobWorkspace, SocialImportError,
+    SocialPlatform, SocialVideoMetadata, TemporaryWorkspaceManager, ToolManager,
+    MAX_SOURCE_VIDEO_BYTES,
 };
 use stiksound_video_engine::{
     analyze_video_file, extract_original_audio_wav, extract_rgba_frames_512,
@@ -173,6 +174,12 @@ pub struct ImportedVideoJobDto {
     pub waveform_mins: Option<Vec<f32>>,
     pub waveform_maxs: Option<Vec<f32>>,
     pub source_size_bytes: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media_kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_bytes: Option<Vec<u8>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_file_name: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -468,6 +475,9 @@ async fn finalize_imported_video_job(
         waveform_mins,
         waveform_maxs,
         source_size_bytes: size_bytes,
+        media_kind: Some("video".to_string()),
+        image_bytes: None,
+        image_file_name: None,
     })
 }
 
@@ -566,6 +576,75 @@ async fn cmd_import_social_video(
     .await
     {
         Ok(r) => r,
+        Err(SocialImportError::UnsupportedResource(orig_msg))
+            if initial.platform == SocialPlatform::Instagram =>
+        {
+            let _ = on_progress.send(ImportProgressEvent {
+                job_id: job_id.clone(),
+                state: "DOWNLOADING".to_string(),
+                downloaded_bytes: 0,
+                total_bytes: None,
+                percent: Some(50.0),
+                eta_seconds: None,
+                message: Some("Loading public Instagram photo".to_string()),
+            });
+            let photo_res = retrieve_instagram_public_photo(&initial).await;
+            if let Ok(mut flags) = state.cancel_flags.lock() {
+                flags.remove(&job_id);
+            }
+            let _ = state.workspace_mgr.cleanup_job(&job_id);
+            match photo_res {
+                Ok(photo) => {
+                    let size_bytes = photo.bytes.len() as u64;
+                    let _ = on_progress.send(ImportProgressEvent {
+                        job_id: job_id.clone(),
+                        state: "VALIDATING".to_string(),
+                        downloaded_bytes: size_bytes,
+                        total_bytes: Some(size_bytes),
+                        percent: Some(100.0),
+                        eta_seconds: Some(0),
+                        message: Some("Photo ready".to_string()),
+                    });
+                    return Ok(ImportedVideoJobDto {
+                        job_id,
+                        preview_url: String::new(),
+                        audio_url: None,
+                        analysis: VideoAnalysis {
+                            container: "image".to_string(),
+                            duration_ms: 0,
+                            coded_width: 0,
+                            coded_height: 0,
+                            rotation_deg: 0,
+                            display_width: 0,
+                            display_height: 0,
+                            aspect_ratio: 1.0,
+                            fps_num: 0,
+                            fps_den: 1,
+                            effective_fps: 0.0,
+                            is_vfr: false,
+                            pix_fmt: "rgb24".to_string(),
+                            video_codec: "image".to_string(),
+                            bitrate_bps: None,
+                            has_audio: false,
+                            audio_streams_count: 0,
+                            audio_codec: None,
+                            audio_sample_rate: None,
+                            audio_duration_ms: None,
+                        },
+                        metadata: photo.metadata,
+                        waveform_mins: None,
+                        waveform_maxs: None,
+                        source_size_bytes: size_bytes,
+                        media_kind: Some("image".to_string()),
+                        image_bytes: Some(photo.bytes),
+                        image_file_name: Some(photo.file_name),
+                    });
+                }
+                Err(_) => {
+                    return Err(SocialImportError::UnsupportedResource(orig_msg).to_string());
+                }
+            }
+        }
         Err(e) => {
             if let Ok(mut flags) = state.cancel_flags.lock() {
                 flags.remove(&job_id);

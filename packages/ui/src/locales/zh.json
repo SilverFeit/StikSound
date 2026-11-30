@@ -70,6 +70,7 @@
   "socialAnalyzingVideo": "正在分析视频...",
   "socialPlatformDetected": "已识别：{platform}",
   "socialNoAudioBadge": "该视频没有原始音频",
+  "socialPhotoImportedToast": "照片已导入为贴纸。Instagram 音乐未公开，请在下方添加音频。",
   "audioModeOriginal": "原声",
   "audioModeReplace": "替换",
   "audioModeNone": "静音",
