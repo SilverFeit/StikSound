@@ -1436,7 +1436,7 @@ function inferVideoMimeType(bytes: Uint8Array, name: string): string {
               <button
                 type="button"
                 data-testid="open-camera-btn"
-                className="stik-sidepanel-btn stik-camera-trigger"
+                className="stik-corner-btn stik-camera-trigger"
                 title={copy.cameraModalTitle}
                 aria-label={copy.cameraModalTitle}
                 disabled={isBusy}
@@ -1448,7 +1448,7 @@ function inferVideoMimeType(bytes: Uint8Array, name: string): string {
                   setCameraModalOpen(true);
                 }}
               >
-                <span>{copy.cameraBtn}</span>
+                <span aria-hidden="true">📷</span>
               </button>
             )}
 

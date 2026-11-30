@@ -1118,6 +1118,11 @@ textarea {
   border-color: rgba(37, 211, 102, 0.45);
 }
 
+.stik-camera-trigger:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
 .stik-stage-camera-btn {
   margin-top: 10px;
   border: 1px solid rgba(37, 211, 102, 0.55);
