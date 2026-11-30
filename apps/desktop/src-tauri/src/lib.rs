@@ -1,6 +1,7 @@
 mod library;
 mod protocol;
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 #[cfg(target_os = "windows")]
 use std::fs;
@@ -65,13 +66,50 @@ fn decode_percent_header(raw: &str) -> String {
     String::from_utf8(out).unwrap_or_else(|_| raw.to_string())
 }
 
-fn extract_raw_ipc_bytes<'a>(request: &'a Request<'_>) -> Result<&'a [u8], String> {
-    match request.body() {
-        InvokeBody::Raw(bytes) => Ok(bytes.as_slice()),
-        InvokeBody::Json(_) => Err(
-            "package-invalid: Expected raw binary IPC payload instead of JSON array".to_string(),
-        ),
+fn decode_ipc_body<'a>(body: &'a InvokeBody) -> Result<Cow<'a, [u8]>, String> {
+    match body {
+        InvokeBody::Raw(bytes) => Ok(Cow::Borrowed(bytes.as_slice())),
+        InvokeBody::Json(value) => match value {
+            serde_json::Value::Array(items) => {
+                let mut out = Vec::with_capacity(items.len());
+                for item in items {
+                    let b = item
+                        .as_u64()
+                        .and_then(|n| u8::try_from(n).ok())
+                        .ok_or_else(|| "encode-failed: Invalid byte in JSON IPC array".to_string())?;
+                    out.push(b);
+                }
+                Ok(Cow::Owned(out))
+            }
+            serde_json::Value::Object(map) => {
+                let mut out = vec![0u8; map.len()];
+                let mut seen = 0usize;
+                for (k, v) in map {
+                    let idx: usize = k.parse().map_err(|_| {
+                        "encode-failed: Expected binary IPC payload".to_string()
+                    })?;
+                    if idx >= out.len() {
+                        return Err("encode-failed: Out-of-bounds byte index in IPC payload".to_string());
+                    }
+                    let b = v
+                        .as_u64()
+                        .and_then(|n| u8::try_from(n).ok())
+                        .ok_or_else(|| "encode-failed: Invalid byte value in IPC payload".to_string())?;
+                    out[idx] = b;
+                    seen += 1;
+                }
+                if seen != out.len() {
+                    return Err("encode-failed: Incomplete typed-array IPC payload".to_string());
+                }
+                Ok(Cow::Owned(out))
+            }
+            _ => Err("encode-failed: Expected binary IPC payload".to_string()),
+        },
     }
+}
+
+fn extract_raw_ipc_bytes<'a>(request: &'a Request<'_>) -> Result<Cow<'a, [u8]>, String> {
+    decode_ipc_body(request.body())
 }
 
 fn extract_ipc_header(request: &Request<'_>, name: &str) -> Option<String> {
@@ -277,13 +315,13 @@ async fn cmd_fetch_myinstants(url: String) -> Result<Response, String> {
 #[tauri::command]
 fn cmd_probe_image(request: Request<'_>) -> Result<ImageProbeInfo, String> {
     let bytes = extract_raw_ipc_bytes(&request)?;
-    probe_image(bytes).map_err(|e| e.to_string())
+    probe_image(bytes.as_ref()).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 fn cmd_probe_audio(request: Request<'_>) -> Result<AudioProbeInfo, String> {
     let bytes = extract_raw_ipc_bytes(&request)?;
-    probe_audio(bytes).map_err(|e| e.to_string())
+    probe_audio(bytes.as_ref()).map_err(|e| e.to_string())
 }
 
 fn resolve_ffmpeg_for_app_with_source(
@@ -578,7 +616,7 @@ async fn cmd_import_local_video_bytes(
     if (bytes.len() as u64) > MAX_SOURCE_VIDEO_BYTES {
         return Err("file-too-large: Video exceeds 100 MiB size limit".to_string());
     }
-    let container = sniff_video_container(bytes).ok_or_else(|| {
+    let container = sniff_video_container(bytes.as_ref()).ok_or_else(|| {
         "unsupported-video: Unrecognized video container bytes (expected MP4, MOV, or WebM)"
             .to_string()
     })?;
@@ -587,7 +625,7 @@ async fn cmd_import_local_video_bytes(
 
     let workspace = state.workspace_mgr.create_job().map_err(|e| e.to_string())?;
     let source_path = workspace.source_dir.join(format!("source.{container}"));
-    if let Err(e) = tokio::fs::write(&source_path, bytes).await {
+    if let Err(e) = tokio::fs::write(&source_path, bytes.as_ref()).await {
         let _ = state.workspace_mgr.cleanup_job(&workspace.job_id);
         return Err(format!("encode-failed: Failed to stage local video: {e}"));
     }
@@ -652,7 +690,7 @@ async fn cmd_stage_job_replacement_audio(
             .ok_or_else(|| "package-invalid: Video job not found or already cleaned up".to_string())?
     };
     let dest = job.workspace.processing_dir.join(STAGED_REPLACEMENT_AUDIO_FILE);
-    tokio::fs::write(&dest, bytes)
+    tokio::fs::write(&dest, bytes.as_ref())
         .await
         .map_err(|e| format!("encode-failed: Failed to stage replacement audio: {e}"))?;
     Ok(())
@@ -1059,7 +1097,7 @@ async fn cmd_export_video_job(
 
 #[tauri::command]
 async fn cmd_encode_animated_webp_gif(request: Request<'_>) -> Result<Response, String> {
-    let bytes = extract_raw_ipc_bytes(&request)?.to_vec();
+    let bytes = extract_raw_ipc_bytes(&request)?.into_owned();
     let webp = tokio::task::spawn_blocking(move || {
         let gif_frames = decode_gif_frames_512(&bytes).map_err(|e| e.to_string())?;
         let timed: Vec<RgbaFrame512Timed> = gif_frames
@@ -1098,7 +1136,7 @@ fn cmd_save_export_to_downloads(
         .map_err(|e| e.to_string())?
         .join("StikSound");
     let dest = downloads_dir.join(&safe_name);
-    atomic_publish_file(&dest, bytes).map_err(|e| e.to_string())?;
+    atomic_publish_file(&dest, bytes.as_ref()).map_err(|e| e.to_string())?;
     Ok(dest.to_string_lossy().into_owned())
 }
 
@@ -1111,7 +1149,7 @@ fn cmd_copy_artifact_to_clipboard(request: Request<'_>) -> Result<String, String
 
     let clipboard_dir = std::env::temp_dir().join("StikSoundClipboard");
     let dest = clipboard_dir.join(&safe_name);
-    atomic_publish_file(&dest, bytes).map_err(|e| e.to_string())?;
+    atomic_publish_file(&dest, bytes.as_ref()).map_err(|e| e.to_string())?;
     let dest_str = dest.to_string_lossy().into_owned();
 
     #[cfg(target_os = "windows")]
@@ -1476,5 +1514,50 @@ mod tests {
         assert_eq!(container_to_mime("mp4"), "video/mp4");
         assert_eq!(container_to_mime("mov"), "video/quicktime");
         assert_eq!(container_to_mime("webm"), "video/webm");
+    }
+
+    #[test]
+    fn tauri_csp_allows_binary_ipc_protocol() {
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let csp = conf["app"]["security"]["csp"].as_str().unwrap();
+        let connect_src = csp
+            .split(';')
+            .map(str::trim)
+            .find(|d| d.starts_with("connect-src "))
+            .expect("CSP must declare connect-src");
+        assert!(
+            connect_src.contains("ipc:"),
+            "connect-src must allow ipc: for macOS/Linux binary IPC: {connect_src}"
+        );
+        assert!(
+            connect_src.contains("http://ipc.localhost"),
+            "connect-src must allow http://ipc.localhost for Windows WebView2 binary IPC: {connect_src}"
+        );
+        assert!(
+            connect_src.contains("https://ipc.localhost"),
+            "connect-src must allow https://ipc.localhost: {connect_src}"
+        );
+    }
+
+    #[test]
+    fn decodes_raw_and_json_fallback_ipc_byte_payloads() {
+        let raw = InvokeBody::Raw(vec![0x89, 0x50, 0x4E, 0x47]);
+        let decoded_raw = decode_ipc_body(&raw).unwrap();
+        assert!(matches!(decoded_raw, Cow::Borrowed(_)));
+        assert_eq!(decoded_raw.as_ref(), &[0x89, 0x50, 0x4E, 0x47]);
+
+        let json_arr = InvokeBody::Json(serde_json::json!([137, 80, 78, 71]));
+        assert_eq!(decode_ipc_body(&json_arr).unwrap().as_ref(), &[0x89, 0x50, 0x4E, 0x47]);
+
+        let json_typed_obj =
+            InvokeBody::Json(serde_json::json!({ "0": 137, "1": 80, "2": 78, "3": 71 }));
+        assert_eq!(
+            decode_ipc_body(&json_typed_obj).unwrap().as_ref(),
+            &[0x89, 0x50, 0x4E, 0x47]
+        );
+
+        let invalid = InvokeBody::Json(serde_json::json!({ "bad": "payload" }));
+        assert!(decode_ipc_body(&invalid).is_err());
     }
 }
