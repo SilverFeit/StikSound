@@ -1427,8 +1427,22 @@ function inferVideoMimeType(bytes: Uint8Array, name: string): string {
                   setSocialModalOpen(true);
                 }}
               >
-                <span>▶</span>
-                <span>{copy.socialVideoBtn}</span>
+                <svg
+                  viewBox="0 0 20 20"
+                  width="14"
+                  height="14"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M10 3v9" />
+                  <path d="M6.5 8.5L10 12l3.5-3.5" />
+                  <path d="M4 14v2a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1v-2" />
+                </svg>
+                <span>URL</span>
               </button>
             )}
 
