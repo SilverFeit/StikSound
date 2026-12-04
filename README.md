@@ -4,16 +4,16 @@
 
 # StikSound
 
-**Crea stickers locales a partir de una imagen cuadrada, un GIF o (donde esté soportado) un video corto o toma de cámara con un sonido de hasta 5 o 10 segundos; además, en StikSound 2.0 (escritorio) puedes importar enlaces públicos de Instagram/TikTok y exportar WebP animado, y en la CLI generar stickers de texto, packs masivos y usar MCP.**
+**Crea stickers con sonido (5 o 10 segundos) y stickers animados 100 % en tu dispositivo: pega una imagen, GIF o video, agrega un audio local, graba tu voz o pega un enlace de MyInstants, Instagram o TikTok, y exporta al instante.**
 
 [![Usar en la Web](https://img.shields.io/badge/Usar%20en%20la%20Web-GitHub%20Pages-0ea5e9?style=for-the-badge&logo=githubpages&logoColor=white)](https://silverfeit.github.io/StikSound/)
 [![Descargar](https://img.shields.io/github/v/release/SilverFeit/StikSound?style=for-the-badge&label=Descargar&color=25D366)](https://github.com/SilverFeit/StikSound/releases/latest)
 
-[![Platforms](https://img.shields.io/badge/Platforms-Web%20%7C%20Windows%20%7C%20macOS%20%7C%20Chrome%20%7C%20CLI%20%26%20MCP-25D366?style=flat-square)](#web-vs-instalar)
-[![Local Processing](https://img.shields.io/badge/Procesamiento-100%25%20local-10b981?style=flat-square)](#privacidad)
+[![Platforms](https://img.shields.io/badge/Platforms-Web%20%7C%20Windows%20%7C%20macOS%20%7C%20Chrome%20%7C%20CLI%20%26%20MCP-25D366?style=flat-square)](#usar-en-la-web-vs-instalar)
+[![Local Processing](https://img.shields.io/badge/Procesamiento-100%25%20local-10b981?style=flat-square)](#privacidad-y-seguridad)
 [![License](https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-6366f1?style=flat-square)](LICENSE-MIT)
 
-[**Usar en la Web**](https://silverfeit.github.io/StikSound/) · [**Descargar**](https://github.com/SilverFeit/StikSound/releases/latest) · [**Biblioteca**](#biblioteca) · [**CLI y MCP**](#cli-y-mcp) · [**Guía paso a paso**](#paso-a-paso-sticker-clásico) · [**Cómo funciona**](#cómo-funciona) · [**Desarrollo**](#desarrollo)
+[**Usar en la Web**](https://silverfeit.github.io/StikSound/) · [**Descargar**](https://github.com/SilverFeit/StikSound/releases/latest) · [**Guía paso a paso**](#guía-de-uso-paso-a-paso) · [**Instalación**](#instalación) · [**Privacidad**](#privacidad-y-seguridad) · [**Solución de problemas**](#solución-de-problemas)
 
 **🌐 Idioma / Language / Idioma:** **🇪🇸 Español (Principal)** · [**🇺🇸 English**](README.en.md) · [**🇧🇷 Português**](README.pt.md)
 
@@ -21,156 +21,113 @@
 
 ---
 
-## Web vs. instalar
+## 🌐 Usar en la Web vs. Instalar
 
-Puedes usar **StikSound directamente en el navegador** sin instalar nada (PC, Android y iPhone como PWA), elegir la extensión de Chrome (vista emergente, panel lateral y pestaña completa `editor.html`), instalar **StikSound 2.0** en Windows/macOS o automatizar lotes con la CLI/MCP. Todas las superficies guardan tus archivos en una **biblioteca local opt-in** (IndexedDB en navegador/extensión; carpeta en disco en escritorio), mientras que el **editor de video 2.0** con zoom, paso cuadro a cuadro, enlaces públicos de Instagram/TikTok y exportación a WebP animado es exclusivo de la app de escritorio.
+Puedes usar **StikSound directamente en tu navegador** sin instalar nada (PC, Android y iPhone), usar la **extensión de Chrome**, o instalar **StikSound 2.0 en Windows o macOS** para tener el editor completo de video, enlaces de Instagram/TikTok y stickers animados WebP. Todo se procesa en tu dispositivo.
 
 > [!IMPORTANT]
-> **Versión Web ([silverfeit.github.io/StikSound](https://silverfeit.github.io/StikSound/)) y enlaces de MyInstants:** por las reglas CORS de los navegadores, MyInstants bloquea descargas directas desde páginas web estáticas. En la web debes subir un audio ya descargado (`MP3`, `WAV`, `M4A`, `OGG`, `AAC`), grabar con micrófono o usar el audio de un video corto local. Para pegar enlaces directos de MyInstants, instala la [app de escritorio o la extensión de Chrome](https://github.com/SilverFeit/StikSound/releases/latest).
+> **Versión Web ([silverfeit.github.io/StikSound](https://silverfeit.github.io/StikSound/)) y enlaces de MyInstants:** por seguridad de los navegadores, MyInstants bloquea descargas directas desde páginas web. En la web puedes subir un audio ya descargado (`MP3`, `WAV`, `M4A`, `OGG`, `AAC`), grabar con tu micrófono o usar el audio de un video corto. Para pegar enlaces directos de MyInstants, instala la [app de escritorio o la extensión de Chrome](https://github.com/SilverFeit/StikSound/releases/latest).
 
-| Capacidad | Web (GitHub Pages / PWA) | Extensión de Chrome | Desktop 2.0 | CLI / MCP |
-| --- | --- | --- | --- | --- |
-| Instalación | Ninguna ([silverfeit.github.io/StikSound](https://silverfeit.github.io/StikSound/)) | `StikSound-*-chrome-extension.zip` descomprimida | Instaladores de Windows y macOS en Releases | `StikSound-*-cli.zip`, Node.js 22+ y FFmpeg en `PATH` |
-| Procesamiento | En el dispositivo | En el dispositivo | En el dispositivo | En el dispositivo |
-| PNG, JPG, WebP estático, GIF | Sí | Sí | Sí | Sí |
-| Video local como fuente (`mp4`, `mov`, `m4v`, `webm`) | Sí, motor web clásico. Sin editor FFmpeg | No. `videoStickers` no está habilitado | Sí, trabajo efímero con FFmpeg | Sí, como entrada de `create` y `pack` |
-| Foto y video desde cámara | Sí | No. Sin puente de cámara | Sí | No |
-| Micrófono | Sí. Corta a los 30 s; el editor recorta a 5 s o 10 s | Sí, mismo límite de 30 s | Sí, mismo límite de 30 s | No. Solo archivos de audio |
-| Pegar URL de MyInstants | No. CORS del navegador. Descarga el archivo primero | Sí | Sí | Sí |
-| URL pública de Instagram o TikTok | No | No | Sí. `yt-dlp` fijado opcional, instalación explícita, SHA-256, sin cookies | No |
-| Ventana de exportación `5s \| 10s` (por defecto 10 s) | Sí | Sí | Sí | Sí (`-d`) |
-| WebM transparente (VP9 + alfa) | No. Web fuerza `transparentVideo: false` y exporta MP4 | Sí, cuando el codificador del navegador lo soporta | Sí | Sí (`video-webm-alpha`) |
-| MP4 con fondo sólido (matte) | Sí | Sí | Sí | Sí |
-| WebP estático, sin audio, `<= 100 KiB`, 512 px | Sí | Sí | Sí | Sí (`standard-webp`) |
-| WebP animado, sin audio, `512×512`, `<= 500 KiB` | No | No | Sí. Ruta GIF y editor de video | No. No está en `ENABLED_PROFILES` |
-| Sticker de texto (`--text`) y packs (`pack`) | No | No | No | Sí |
-| Paquete de sonido / proyecto `.stiksound.zip` | Sí | Sí | Sí | Sí |
-| Biblioteca local | Sí. IndexedDB tras consentimiento | Sí. IndexedDB tras consentimiento | Sí. Carpeta `library/` en datos de app tras consentimiento | No |
-| Servidor MCP stdio | No | No | No | Sí. 8 herramientas |
-| Copiar video al portapapeles | Mejor esfuerzo. En móviles usa la hoja de compartir | Mejor esfuerzo | Sí, comando nativo de portapapeles | `--copy` |
-| FFmpeg requerido | No | No | Sí para el editor de video y WebP animado. Instaladores Windows incluyen binarios LGPL compartidos fijados; macOS usa FFmpeg del sistema o `STIKSOUND_FFMPEG` | Sí |
-| `yt-dlp` requerido | No | No | Solo si el usuario importa una URL social. Nunca viene empaquetado | No |
+| Qué puedes hacer | 🌐 Web (sin instalar) | 🧩 Extensión Chrome | 💻 App Escritorio 2.0 |
+| --- | :---: | :---: | :---: |
+| **Instalación** | Ninguna ([abrir aquí](https://silverfeit.github.io/StikSound/)) | Zip en Chrome/Edge/Brave | Instalador Windows / macOS |
+| **100 % local y privado** | ✅ | ✅ | ✅ |
+| **Imágenes y GIFs (`PNG`, `JPG`, `WebP`, `GIF`)** | ✅ | ✅ | ✅ |
+| **Grabar audio con micrófono** | ✅ | ✅ | ✅ |
+| **Cámara (foto y video)** | ✅ | ❌ | ✅ |
+| **Videos locales cortos (`MP4`, `MOV`, `WebM`)** | ✅ *(básico)* | ❌ | ✅ *(editor completo)* |
+| **Pegar enlaces de MyInstants** | ❌ *(descarga el MP3 primero)* | ✅ | ✅ |
+| **Pegar enlaces públicos de Instagram / TikTok** | ❌ | ❌ | ✅ *(opcional)* |
+| **Switch de duración `5s \| 10s`** | ✅ | ✅ | ✅ |
+| **Exportar Video MP4 con sonido** | ✅ | ✅ | ✅ |
+| **Exportar Video WebM transparente** | ❌ | ✅ | ✅ |
+| **Exportar Sticker WebP animado (WhatsApp)** | ❌ | ❌ | ✅ |
+| **Exportar Sticker WebP estático** | ✅ | ✅ | ✅ |
+| **Biblioteca local (favoritos y colecciones)** | ✅ *(en tu navegador)* | ✅ *(en tu navegador)* | ✅ *(carpeta en tu PC)* |
+
+> *¿Usas terminal o asistentes de IA?* StikSound también incluye una **CLI multiplataforma** (stickers de texto, packs desde carpetas) y un **servidor MCP local** en la sección avanzada desplegable más abajo.
+
+<details>
+<summary><strong>🇺🇸 English — Overview, Web vs. Desktop & Quick Guide (Click to expand)</strong></summary>
+
+<br />
+
+- **Full English README:** [**README.en.md**](README.en.md)
+- **Web version ([silverfeit.github.io/StikSound](https://silverfeit.github.io/StikSound/)):** zero install (PC, Android & iPhone). Runs **100% locally** with images, GIFs, short local videos, camera capture, microphone recording, and downloaded audio files (`MP3`, `WAV`, `M4A`, `OGG`, `AAC`).
+- **Desktop 2.0 (Windows/macOS):** adds direct **MyInstants** links, public **Instagram & TikTok** video/photo links, the full video editor (zoom, frame-by-frame trim, Original/Replace/Mute audio), **Animated WebP** stickers for WhatsApp, and an on-disk **Local Library**.
+- **In-app languages (9):** Español, English, Português, Français, Deutsch, Italiano, Русский, 中文, and العربية (selectable from `⋯`).
+
+</details>
+
+<details>
+<summary><strong>🇧🇷 Português — Visão Geral, Web vs. Desktop e Guia Rápido (Clique para expandir)</strong></summary>
+
+<br />
+
+- **README completo em Português:** [**README.pt.md**](README.pt.md)
+- **Versão Web ([silverfeit.github.io/StikSound](https://silverfeit.github.io/StikSound/)):** sem instalação (PC, Android e iPhone). Funciona **100% localmente** com imagens, GIFs, vídeos curtos locais, câmera, microfone e áudios já baixados (`MP3`, `WAV`, `M4A`, `OGG`, `AAC`).
+- **Desktop 2.0 (Windows/macOS):** adiciona links diretos do **MyInstants**, links públicos do **Instagram e TikTok**, editor completo de vídeo (zoom, quadro a quadro, áudio Original/Substituir/Sem som), figurinhas **WebP animadas** para WhatsApp e **Biblioteca local** em pasta.
+- **Idiomas no app (9):** Español, English, Português, Français, Deutsch, Italiano, Русский, 中文 e العربية (no menu `⋯`).
+
+</details>
 
 ---
 
-## Qué hace
+## Qué hace StikSound
 
-StikSound reúne en un flujo 100 % local cuatro herramientas complementarias:
-
-- **Stickers clásicos con sonido (`5s | 10s`):** combina una imagen (`PNG` con alfa, `JPG`, `WebP` o `GIF` animado) o un clip corto donde esté soportado con un audio local (`MP3`, `WAV`, `OGG`, `M4A`, `AAC`), grabación de micrófono (hasta 30 s antes del recorte) o un enlace de MyInstants (extensión, escritorio y CLI).
-- **Editor de video 2.0 (Desktop):** importa clips locales (`MP4`, `MOV`, `M4V`, `WebM`), grabaciones de cámara o enlaces públicos de Instagram (Reels, videos y publicaciones de foto públicas) y TikTok; permite encuadre `1:1` con zoom `1.0×–4.0×`, recorte cuadro a cuadro, tres modos de audio (**Original**, **Reemplazar** con desfase o **Sin audio**) y exportación a **WebP animado**, **MP4** o **WebM transparente**.
-- **Biblioteca local y proyectos `.stiksound.zip`:** guarda tus stickers y sonidos favoritos en el dispositivo tras aceptar el consentimiento, organízalos en colecciones y guarda proyectos portables editables.
-- **CLI headless y servidor MCP:** genera stickers desde archivos o texto (`--text`), crea packs completos desde carpetas (`stiksound pack`) y conecta clientes de IA por `stdio` con 8 herramientas locales.
-- **Interfaz en 9 idiomas:** `ES`, `EN`, `PT`, `FR`, `DE`, `IT`, `RU`, `ZH` y `AR`, seleccionables desde `⋯`.
+- **Stickers con sonido (`5s | 10s`):** combina una imagen (`PNG`, `JPG`, `WebP` o `GIF` animado) con un audio de tu dispositivo, una grabación de micrófono o un sonido de MyInstants (en la app de escritorio o la extensión).
+- **Editor de video y enlaces sociales (App de escritorio 2.0):** importa videos de tu computadora, graba con la cámara o pega enlaces públicos de **Instagram** (Reels, videos y fotos públicas) y **TikTok**. Puedes encuadrar en `1:1` con zoom, recortar cuadro a cuadro, elegir si quieres el sonido **Original**, **Reemplazar** con otro audio o dejarlo **Sin audio**, y exportar como **WebP animado**, **MP4** o **WebM transparente**.
+- **Biblioteca local opcional:** guarda tus stickers, GIFs, videos y sonidos favoritos en tu dispositivo para reutilizarlos cuando quieras, organizados en colecciones.
+- **9 idiomas integrados:** Español, Inglés, Portugués, Francés, Alemán, Italiano, Ruso, Chino y Árabe (desde el menú `⋯`).
 
 > [!WARNING]
-> **Compatibilidad real con WhatsApp (no confundas los formatos):**
-> - **MP4 con sonido:** a día de hoy, subir el MP4 como sticker con sonido **solo funciona directamente desde Android con WhatsApp Beta** (*Stickers → Crear → elegir MP4 en galería*) y únicamente si Meta activó la función en esa cuenta. **No funciona en WhatsApp Desktop, WhatsApp Web ni iPhone (iOS).** Enviar o pegar el MP4 en un chat siempre lo manda como un video normal.
-> - **WebP animado (Desktop):** archivo de sticker animado **sin audio** (`512×512`, `<= 500 KiB`) compatible con los límites de stickers de WhatsApp. No lleva sonido.
-> - **WebP estático:** imagen fija sin audio (`<= 100 KiB`).
-> - **Paquete `.stiksound.zip` / `sound-bundle`:** contiene `sticker.webp` + `sound.ogg` (Opus, 48 kHz, mono, 64 kbps) + `manifest.json`. WhatsApp no importa ese ZIP como un sticker con sonido unificado.
-> - **`native-sound-sticker`:** permanece deshabilitado porque no existe una API pública de WhatsApp para stickers nativos con audio.
+> **Compatibilidad real con WhatsApp (para no confundir formatos):**
+> - **MP4 con sonido:** hoy en día, subir un MP4 como sticker con sonido **solo funciona directamente desde Android con WhatsApp Beta** (*Stickers → Crear → elegir MP4 en galería*) y solo en cuentas donde Meta lo haya activado. **No funciona en WhatsApp Desktop, WhatsApp Web ni iPhone (iOS).** Si pegas o envías el MP4 en un chat, se mandará como un video normal.
+> - **WebP animado (App de escritorio):** es un sticker animado **sin sonido** (`512×512`, máximo `500 KB`) listo para WhatsApp.
+> - **WebP estático:** imagen fija sin sonido (máximo `100 KB`).
+> - **Archivo `.stiksound.zip`:** guarda el proyecto editable o el sticker y el audio por separado; WhatsApp no importa un ZIP como sticker con sonido.
 
 ---
 
-## Paso a paso: sticker clásico
+## Guía de uso paso a paso
 
-1. **Carga el sticker:** pega con `Ctrl + V` / `Cmd + V`, arrastra un archivo a la zona central o haz clic para elegir `PNG`, `JPG`, `WebP` o `GIF`. StikSound inspecciona los bytes reales del archivo para verificar formato, dimensiones, canal alfa y si es un GIF animado.
-2. **Encuadra en `1:1`:** si la imagen no es cuadrada, se centra un recorte `1:1` automáticamente. En escritorio/ratón mueve el puntero encima **sin hacer clic** para desplazar el encuadre; en dispositivos táctiles arrastra sobre el visor. La salida no se escala hacia arriba más allá del lado menor, con un tope de `512 × 512 px` y dimensiones pares.
-3. **Agrega el audio:** arrastra un archivo (`MP3`, `WAV`, `OGG`, `M4A`, `AAC`), pulsa el botón de audio, graba con el micrófono (se detiene automáticamente a los 30 s para que luego recortes a `5s` o `10s`) o pega una URL válida de MyInstants (en extensión o escritorio).
-4. **Recorta la ventana (`5s | 10s`):** la barra inferior dibuja la forma de onda (1024 segmentos). Si es un GIF animado, la duración mínima de recorte respeta al menos **un ciclo completo del GIF** (nunca por debajo de `100 ms` ni por encima del tope activo de `5 s` o `10 s`).
-5. **Elige transparente o fondo sólido (matte):** donde exista soporte para WebM VP9 con canal alfa (extensión, escritorio y CLI; en la web se fuerza `transparentVideo: false` y se exporta MP4), puedes elegir **Transparente** o un color de fondo sólido para MP4.
-6. **Previsualiza, copia o descarga:**
-   - `➔` genera la exportación compatible e intenta copiarla al portapapeles (en dispositivos táctiles abre `navigator.share` cuando el navegador permite compartir archivos; en escritorio usa copia nativa).
-   - `⬇` abre la descarga directa en el formato elegido (`MP4`, `WebM`, `ZIP` o `WebP`).
-   - `✕` limpia el espacio de trabajo actual.
+### 1. Sticker clásico con sonido
 
----
+1. **Carga tu imagen o GIF:** pega con `Ctrl + V` / `Cmd + V`, arrastra el archivo al centro o haz clic para elegir un `PNG`, `JPG`, `WebP` o `GIF`.
+2. **Ajusta el encuadre cuadrado (`1:1`):** si la imagen no es cuadrada, StikSound la centra automáticamente. Mueve el ratón encima (sin hacer clic) o arrastra con el dedo en el móvil para elegir qué parte se ve.
+3. **Agrega el sonido:** suelta un audio (`MP3`, `WAV`, `OGG`, `M4A`, `AAC`), graba con el **micrófono** (hasta 30 s para luego recortar) o pega un enlace de **MyInstants** (en escritorio o extensión).
+4. **Elige el fragmento (`5s | 10s`):** arrastra el recorte sobre la onda de audio para quedarte con la parte exacta.
+5. **Fondo transparente o de color:** si usas una imagen transparente en escritorio o extensión, puedes elegir **Transparente** (WebM) o un color de fondo para MP4.
+6. **Copia o descarga:**
+   - `➔` genera el video y lo copia al portapapeles (o abre el menú Compartir en el móvil).
+   - `⬇` te deja descargar directamente en el formato que prefieras (`MP4`, `WebM`, `WebP` o `.stiksound.zip`).
+   - `✕` limpia todo para empezar de cero.
 
-## Paso a paso: video, cámara y enlaces sociales (Desktop 2.0)
+### 2. Video, cámara y enlaces de Instagram / TikTok (App de escritorio 2.0)
 
-El editor de video avanzado solo está activo cuando existe el puente `shell.socialVideo` en la **app de escritorio 2.0**:
+1. **Importa el video:** arrastra un video (`MP4`, `MOV`, `WebM`), usa la **cámara** o pulsa el botón de **URL de video** para pegar un enlace público de Instagram o TikTok.
+   - *Nota:* el video descargado desde una URL es temporal y se borra al cerrar o reiniciar; si guardas el proyecto, se guarda el sticker resultante, no el video original.
+2. **Encuadra con zoom:** usa el control de zoom (`1.0×` a `4.0×`) y arrastra para centrar la escena en formato cuadrado `1:1`.
+3. **Recorta con precisión:** elige una ventana de hasta `5 s` o `10 s` y usa los botones de cuadro anterior/siguiente si quieres clavar el instante exacto.
+4. **Elige el audio:** quédate con el audio **Original**, elige **Reemplazar** (con archivo local, micrófono o MyInstants y ajuste de sincronía) o elige **Sin audio**.
+5. **Descarga como sticker o video:** pulsa `⬇` para elegir **Sticker WebP Animado** (sin sonido, listo para WhatsApp) o **Video MP4 / WebM**.
 
-- **Fuentes admitidas:** archivo local (`MP4`, `MOV`, `M4V`, `WebM`), arrastrar y soltar desde el sistema operativo (importa por ruta manteniendo el archivo en disco), grabación directa con la cámara o enlace público HTTPS de **Instagram** (Reels, videos o publicaciones de foto públicas) y **TikTok**.
-  - *Nota de plataforma:* la **versión web** (`videoStickers: true`) acepta videos locales cortos y cámara usando el motor web clásico (`WebMediaEngine`), pero **no** tiene este editor FFmpeg con zoom/paso de cuadro/Audio Mode, enlaces sociales ni WebP animado. La **extensión de Chrome** no tiene ni cámara ni importación de videos.
-- **Encuadre `1:1` con zoom:** ajusta el zoom entre `1.0×` y `4.0×`, arrastra el encuadre, centra o restablece la vista.
-- **Recorte temporal y paso cuadro a cuadro:** recorre la línea de tiempo dentro del clip fuente (hasta 3 minutos) y avanza o retrocede fotograma a fotograma para clavar el inicio exacto de tu ventana de `5 s` o `10 s`.
-- **Tres modos de audio:**
-  - **Original:** usa la pista de audio del propio video.
-  - **Reemplazar:** sustituye el audio con un archivo local, micrófono o MyInstants y ajusta un **desfase (`offset`)** respecto al video.
-  - **Sin audio (`Mute`):** exporta sin pista de audio (no inventa una pista de silencio artificial cuando no hay sonido).
-- **Caché efímero por trabajo:** el video fuente vive en un directorio temporal aislado por trabajo y se borra automáticamente al cancelar, reiniciar o cerrar la aplicación. Nunca se guarda dentro de `.stiksound.zip`.
-- **Exportación:** desde este editor puedes exportar **WebP animado** (`512×512`, `<= 500 KiB`, sin audio), **MP4** o **WebM transparente**.
+### 3. Biblioteca local
 
----
+Al abrir **Biblioteca** por primera vez, StikSound te pedirá permiso antes de guardar nada. Si aceptas:
 
-## Biblioteca
-
-StikSound incluye una biblioteca local opcional para reutilizar stickers, GIFs, videos y audios sin volver a buscarlos:
-
-- **Consentimiento previo:** al abrir **Biblioteca** por primera vez, el almacenamiento solo se crea si aceptas. Si lo rechazas, no se crea ninguna carpeta ni base de datos y el flujo de **Crear** sigue funcionando igual.
-- **Dónde viven los archivos:**
-  - **Web y Extensión:** en el almacenamiento del origen (`IndexedDB`); si limpias los datos del sitio en el navegador, esas copias locales pueden desaparecer.
-  - **Desktop:** en el directorio de datos de la app (`app.stiksound.desktop`) bajo la carpeta `library/`. La pantalla de Biblioteca muestra la ruta y ofrece el botón **Abrir carpeta**.
-- **Autoguardado configurable:** el autoguardado al importar viene activado por defecto tras aceptar, y puedes pausarlo o reanudarlo sin borrar los archivos guardados.
-- **Organización y resiliencia:** separa **Imágenes**, **GIFs**, **Videos** (cuando `videoStickers` está activo) y **Audios**; permite marcar favoritos (`★`), crear/renombrar/eliminar colecciones, renombrar assets y buscar por nombre, con deduplicación por `SHA-256`. Si falta un archivo en disco o una fila del catálogo está dañada, se muestra claramente como faltante o inválida sin simular éxito y permite limpiarla. **Nada de la biblioteca se sube a internet.**
+- Tus stickers, GIFs, videos y audios se guardan automáticamente en tu dispositivo (en una carpeta `library/` en escritorio con botón **Abrir carpeta**, o en tu navegador en web/extensión).
+- Puedes marcar favoritos (`★`), crear colecciones, renombrar y buscar sin volver a descargar archivos.
+- Puedes pausar el autoguardado cuando quieras y **nada se sube a internet**.
 
 ---
 
-## Proyectos
+<details>
+<summary><strong>Para usuarios avanzados: CLI, servidor MCP, proyectos, formatos y límites técnicos, arquitectura y desarrollo</strong> (clic para expandir)</summary>
 
-Los proyectos guardados usan la extensión **`.stiksound.zip`** (esquema `1.0` y `2.0`), con validación anti *path traversal* al abrirse:
+<br />
 
-```text
-manifest.json
-assets/<archivo-visual>
-assets/<archivo-de-audio>
-```
-
-El `manifest.json` almacena metadatos de los assets, dimensiones, transparencia, `start_ms`, `end_ms`, volumen, `fade_in_ms`, `fade_out_ms`, encuadre (`crop_x`, `crop_y`) y perfil de exportación. En el esquema `2.0` añade los campos de edición de video (`crop_zoom`, `video_start_ms`, `video_end_ms`, `audio_mode`, `audio_offset_ms` y procedencia social). Los archivos de video fuente importados desde redes sociales **no** se guardan dentro del `.stiksound.zip`.
-
----
-
-## Formatos y límites
-
-### Límites de entrada y validación
-
-| Regla | Límite (`limits.ts`) |
-| --- | --- |
-| Archivo de imagen | `20 MB` |
-| Lado máximo de imagen | `8000 px` |
-| Imagen decodificada | `40 megapíxeles` |
-| Cuadros en GIF | `300` cuadros (topes de lienzo `64 MiB`, `16.777.216 px`/cuadro, `256 MiB` decodificados) |
-| Archivo de audio | `25 MB` |
-| Duración máxima de audio | `3 minutos` (`180.000 ms`) |
-| Selección más corta | `100 ms`, excepto en GIF animado |
-| Selección más corta en GIF animado | Un ciclo completo del GIF, nunca por debajo de `100 ms` ni por encima del tope activo de `5 s` o `10 s` |
-| Ventana de sticker exportada | `5 s` o `10 s` (por defecto `10 s`) |
-| Cuadrado de salida | Hasta `512 × 512 px`, dimensiones pares, sin escalado hacia arriba más allá del lado menor |
-| Toma de micrófono | Se detiene a los `30 s`; luego recortas a `5 s` o `10 s` |
-| Video fuente | `100 MB`, `3 minutos` (`180.000 ms`), `4096 px` en el lado mayor |
-| Zoom de recorte (editor de video desktop) | `1.0` a `4.0` |
-| WebP estático | `100 KiB` (`102.400 B`) |
-| WebP animado | `500 KiB` (`512.000 B`), duración mínima de cuadro `8 ms` |
-| ZIP de proyecto | `100 MB` sin comprimir, `32` archivos, rutas verificadas contra *path traversal* |
-| MyInstants | Solo HTTPS (`myinstants.com` y `www.myinstants.com`), sin usuario embebido, puerto `443`, máx. `2` redirecciones, `25 MB`, `20 s` |
-| Importación social | Solo hosts públicos de Instagram y TikTok (`social-url-policy.ts`), máx. `4` redirecciones, resolución DNS que rechaza IPs privadas/loopback, sin cookies |
-
-Base de audio para exportación: **48 kHz mono** (Opus a 64 kbps en paquetes de sonido). Forma de onda: **1024 picos**. Tolerancia de validación de duración: **±50 ms**.
-
-### Formatos de salida
-
-| Formato / Perfil | Dónde está disponible | Qué contiene |
-| --- | --- | --- |
-| **MP4 (`video-mp4`)** | Web, Extensión, Desktop, CLI | Video cuadrado `1:1` sobre fondo sólido (matte) con audio AAC (o fallback Opus en WebCodecs cuando aplica). |
-| **WebM transparente (`video-webm-alpha`)** | Extensión, Desktop, CLI | Video VP9 con canal alfa + audio Opus cuando el codificador del entorno lo soporta. |
-| **WebP animado (`animated-webp`)** | Solo Desktop 2.0 | Sticker animado `512×512`, `<= 500 KiB`, **sin pista de audio**. |
-| **WebP estático (`standard-webp`)** | Web, Extensión, Desktop, CLI | Sticker fijo `1:1` hasta `512 px`, `<= 100 KiB`, **sin audio**. |
-| **Paquete de sonido (`sound-bundle` / `.stiksound.zip`)** | Web, Extensión, Desktop, CLI | `sticker.webp` + `sound.ogg` (48 kHz mono, 64 kbps) + `manifest.json`, o proyecto editable `.stiksound.zip`. |
-
----
-
-## CLI y MCP
+## 🤖 CLI y servidor MCP
 
 La CLI multiplataforma (`Node.js 22+` y `FFmpeg` en `PATH`) permite automatizar stickers individuales, renderizar texto (`--text`), convertir carpetas completas en packs (`stiksound pack`) y exponer un servidor MCP local por `stdio`.
 
@@ -202,7 +159,7 @@ stiksound pack ./memes --profile video-mp4 --audio-mode auto --zip
 - `create_sticker_pack`: ejecuta la creación de un pack masivo tras confirmación explícita (`confirm: true`).
 - `check_environment`: ejecuta el diagnóstico equivalente a `stiksound doctor`.
 
-Configuración rápida de ejemplo (`mcpServers`), o ejecuta `stiksound mcp --print-config` para imprimir la plantilla con tu ruta real:
+Configuración rápida (`mcpServers`), o ejecuta `stiksound mcp --print-config` para imprimir la plantilla con tu ruta real:
 
 ```json
 {
@@ -220,12 +177,65 @@ Configuración rápida de ejemplo (`mcpServers`), o ejecuta `stiksound mcp --pri
 
 ---
 
-## Cómo funciona
+## Proyectos (`.stiksound.zip`)
+
+Los proyectos guardados usan la extensión **`.stiksound.zip`** (esquema `1.0` y `2.0`), con validación anti *path traversal* al abrirse:
+
+```text
+manifest.json
+assets/<archivo-visual>
+assets/<archivo-de-audio>
+```
+
+El `manifest.json` almacena metadatos de los assets, dimensiones, transparencia, `start_ms`, `end_ms`, volumen, `fade_in_ms`, `fade_out_ms`, encuadre (`crop_x`, `crop_y`) y perfil de exportación. En el esquema `2.0` añade los campos de edición de video (`crop_zoom`, `video_start_ms`, `video_end_ms`, `audio_mode`, `audio_offset_ms` y procedencia social). Los archivos de video fuente importados desde redes sociales **no** se guardan dentro del `.stiksound.zip`.
+
+---
+
+## Formatos y límites técnicos
+
+### Límites de entrada y validación
+
+| Regla | Límite (`limits.ts`) |
+| --- | --- |
+| Archivo de imagen | `20 MB` |
+| Lado máximo de imagen | `8000 px` |
+| Imagen decodificada | `40 megapíxeles` |
+| Cuadros en GIF | `300` cuadros (`64 MiB` lienzo, `16.777.216 px`/cuadro, `256 MiB` decodificados) |
+| Archivo de audio | `25 MB` |
+| Duración máxima de audio | `3 minutos` (`180.000 ms`) |
+| Selección más corta | `100 ms`, excepto en GIF animado (un ciclo completo, acotado entre `100 ms` y el tope de `5 s`/`10 s`) |
+| Ventana de exportación | `5 s` o `10 s` (por defecto `10 s`) |
+| Cuadrado de salida | Hasta `512 × 512 px`, dimensiones pares, sin escalar hacia arriba |
+| Toma de micrófono | Se detiene a los `30 s`; luego recortas a `5 s` o `10 s` |
+| Video fuente | `100 MB`, `3 minutos` (`180.000 ms`), `4096 px` en el lado mayor |
+| Zoom de recorte (video desktop) | `1.0` a `4.0` |
+| WebP estático / animado | `100 KiB` (`102.400 B`) / `500 KiB` (`512.000 B`, cuadro mín. `8 ms`) |
+| ZIP de proyecto | `100 MB` sin comprimir, `32` archivos, rutas verificadas contra *path traversal* |
+| MyInstants | Solo HTTPS (`myinstants.com` y `www.myinstants.com`), sin credenciales embebidas, puerto `443`, máx. `2` redirecciones, `25 MB`, `20 s` |
+| Importación social | Solo hosts públicos de Instagram y TikTok (`social-url-policy.ts`), máx. `4` redirecciones, validación DNS anti-IP privada/loopback, sin cookies |
+
+Base de audio para exportación: **48 kHz mono** (Opus a 64 kbps en paquetes de sonido). Forma de onda: **1024 picos**. Tolerancia de validación de duración: **±50 ms**.
+
+### Formatos de salida y matriz técnica
+
+| Formato / Perfil | Dónde está disponible | Qué contiene |
+| --- | --- | --- |
+| **MP4 (`video-mp4`)** | Web, Extensión, Desktop, CLI | Video cuadrado `1:1` sobre fondo sólido (matte) con audio AAC (o fallback Opus en WebCodecs cuando aplica). |
+| **WebM transparente (`video-webm-alpha`)** | Extensión, Desktop, CLI | Video VP9 con canal alfa + audio Opus cuando el codificador del entorno lo soporta (Web fuerza `transparentVideo: false`). |
+| **WebP animado (`animated-webp`)** | Solo Desktop 2.0 | Sticker animado `512×512`, `<= 500 KiB`, **sin pista de audio** (no está en `ENABLED_PROFILES` del CLI). |
+| **WebP estático (`standard-webp`)** | Web, Extensión, Desktop, CLI | Sticker fijo `1:1` hasta `512 px`, `<= 100 KiB`, **sin audio**. |
+| **Paquete de sonido (`sound-bundle` / `.stiksound.zip`)** | Web, Extensión, Desktop, CLI | `sticker.webp` + `sound.ogg` (48 kHz mono, 64 kbps) + `manifest.json`, o proyecto editable `.stiksound.zip`. |
+
+- **Notas técnicas por superficie:** Web (`videoStickers: true`, IndexedDB) usa `WebMediaEngine` clásico; Extensión (`videoStickers: false`, IndexedDB) ofrece popup, panel lateral y pestaña `editor.html`; Desktop 2.0 usa FFmpeg (empaquetado LGPL en instaladores de Windows; FFmpeg del sistema o `STIKSOUND_FFMPEG` en macOS) y `yt-dlp` opcional fijado y nunca empaquetado. `native-sound-sticker` permanece deshabilitado.
+
+---
+
+## Cómo funciona internamente
 
 StikSound mantiene las reglas de dominio en `packages/core` y separa dos pipelines locales:
 
-- **Pipeline clásico (Web, Extensión, Desktop clásico y CLI):** lee y valida los bytes de cabecera, calcula el recorte cuadrado `1:1`, decodifica los cuadros del GIF manteniendo sus retardos para cubrir la ventana seleccionada, decodifica/mezcla el audio a **48 kHz mono** y calcula los 1024 picos de la forma de onda. Luego multiplexa localmente mediante **WebCodecs** (`mp4-muxer` para H.264/AAC o `webm-muxer` para VP9/Opus) con respaldo `canvas + MediaRecorder`. En escritorio, el sondeo clásico puede ejecutarse directamente en Rust (`cmd_probe_image`, `cmd_probe_audio`).
-- **Pipeline de video en Desktop 2.0:** usa **FFmpeg / ffprobe** desacoplados en `crates/video-engine`, el extractor opcional **`yt-dlp`** en `crates/social-import` (verificado por SHA-256 y ejecutado con `--no-cookies-from-browser`), un espacio de trabajo efímero por job servido por el protocolo local `stiksound-job://` para la vista previa, y `libwebp` (`webp-animation`) para codificar WebP animado dentro de los `500 KiB`.
+- **Pipeline clásico (Web, Extensión, Desktop clásico y CLI):** valida los bytes de cabecera, calcula el recorte cuadrado `1:1`, decodifica los cuadros del GIF manteniendo sus retardos, mezcla el audio a **48 kHz mono** con 1024 picos y multiplexa localmente mediante **WebCodecs** (`mp4-muxer` para H.264/AAC o `webm-muxer` para VP9/Opus) con respaldo `canvas + MediaRecorder`. En escritorio, el sondeo clásico puede ejecutarse en Rust (`cmd_probe_image`, `cmd_probe_audio`).
+- **Pipeline de video en Desktop 2.0:** usa **FFmpeg / ffprobe** desacoplados en `crates/video-engine`, el extractor opcional **`yt-dlp`** en `crates/social-import` (verificado por SHA-256 y ejecutado con `--no-cookies-from-browser`), un directorio temporal por trabajo servido mediante el protocolo local `stiksound-job://` y `libwebp` (`webp-animation`) para codificar WebP animado dentro de los `500 KiB`.
 
 ---
 
@@ -252,7 +262,7 @@ docs/legal/THIRD_PARTY.md
 
 ## Desarrollo
 
-Requisitos: **Node.js 22+**, **npm** y **Rust stable**. Para compilar Tauri en Linux pueden requerirse las dependencias de sistema indicadas en la [documentación oficial de Tauri](https://v2.tauri.app/start/prerequisites/). FFmpeg es necesario para las pruebas de la CLI y para las funciones de video en escritorio, **no** para la app web ni para la extensión.
+Requisitos: **Node.js 22+**, **npm** y **Rust stable**. Para compilar Tauri en Linux pueden requerirse las dependencias indicadas en la [documentación oficial de Tauri](https://v2.tauri.app/start/prerequisites/). FFmpeg es necesario para las pruebas de la CLI y el editor de video en escritorio, **no** para la app web ni para la extensión.
 
 ```bash
 git clone https://github.com/SilverFeit/StikSound.git
@@ -270,31 +280,40 @@ cd apps/desktop && npx tauri dev
 
 Para probar la extensión descomprimida en desarrollo: ejecuta `npm run build --workspace=@stiksound/extension` (o `dev` para modo watch) y carga la carpeta `apps/extension/dist` en `chrome://extensions/` con el **Modo de desarrollador** activado.
 
+</details>
+
 ---
 
 ## Instalación
 
-Descarga los binarios oficiales desde [**GitHub Releases**](https://github.com/SilverFeit/StikSound/releases/latest) (todos incluyen verificación en `SHA256SUMS.txt`):
+Descarga las versiones oficiales desde [**GitHub Releases**](https://github.com/SilverFeit/StikSound/releases/latest) (con verificación `SHA256SUMS.txt`):
 
-| Plataforma | Archivos en el Release | Notas |
-| --- | --- | --- |
-| **Windows 10/11 (x64)** | `StikSound-<version>-windows-x64.exe` *(portable)*, `StikSound-<version>-windows-x64-setup.exe` *(NSIS)*, `StikSound-<version>-windows-x64.msi` *(MSI)* | Los instaladores de Windows empaquetan binarios compartidos de FFmpeg LGPL fijados. |
-| **macOS (Universal)** | `StikSound-<version>-macos-universal.dmg`, `StikSound-<version>-macos-universal.app.zip` | Arrastra `StikSound.app` a Aplicaciones. Si Gatekeeper avisa de desarrollador no verificado: clic derecho → **Abrir**. Usa FFmpeg del sistema o `STIKSOUND_FFMPEG` para el editor de video. |
-| **Chrome / Edge / Brave** | `StikSound-<version>-chrome-extension.zip` | Descomprime en una carpeta permanente y cárgala desde `chrome://extensions/` → **Cargar descomprimida**. |
-| **CLI / MCP** | `StikSound-<version>-cli.zip` | Requiere Node.js 22+ y FFmpeg en `PATH`. Ejecuta `bin/stiksound` o `bin\stiksound.cmd`. |
+### Windows y macOS (App de escritorio 2.0)
 
-Tras instalar la app de escritorio, el modo clásico funciona de inmediato; el editor de video y WebP animado usan FFmpeg, y las URLs sociales usan el extractor opcional bajo demanda (opt-in).
+1. Abre [**Releases**](https://github.com/SilverFeit/StikSound/releases/latest) y descarga el instalador para tu sistema:
+   - **Windows 10/11 (x64):** instalador `.exe` (NSIS), `.msi` o versión portable (incluyen FFmpeg listo para usar).
+   - **macOS (Universal):** `.dmg` o `.app.zip`. Arrastra `StikSound.app` a Aplicaciones. Si aparece un aviso de desarrollador no verificado: clic derecho → **Abrir**. Para el editor de video en macOS se usa FFmpeg del sistema (p. ej. `brew install ffmpeg`).
+2. Al abrir StikSound, el modo clásico funciona de inmediato; el extractor de enlaces públicos (`yt-dlp`) solo se descarga si tú decides instalarlo dentro del diálogo de importación.
+
+### Extensión de Chrome, Edge o Brave
+
+1. Descarga `StikSound-*-chrome-extension.zip` desde [**Releases**](https://github.com/SilverFeit/StikSound/releases/latest) y descomprímelo en una carpeta permanente.
+2. Abre `chrome://extensions/` y activa **Modo de desarrollador**.
+3. Pulsa **Cargar descomprimida** y elige esa carpeta.
+
+### CLI y servidor MCP
+
+Descarga `StikSound-*-cli.zip` (requiere **Node.js 22+** y **FFmpeg**) y ejecuta `bin/stiksound doctor` (o `bin\stiksound.cmd doctor` en Windows). Consulta la sección avanzada arriba o [**apps/cli/README.md**](apps/cli/README.md).
 
 ---
 
-## Privacidad
+## Privacidad y seguridad
 
-- No existe un servidor de medios de StikSound: tus imágenes, GIFs, videos y audios se procesan localmente en tu dispositivo.
-- La biblioteca local permanece en tu dispositivo (`IndexedDB` en navegador/extensión o carpeta `library/` en escritorio).
-- Las capturas de cámara y micrófono son flujos locales de `getUserMedia`.
-- Las descargas sociales en escritorio son **opt-in**, solo aceptan URLs públicas permitidas de Instagram/TikTok, no usan cookies y se almacenan en archivos efímeros que se eliminan al terminar o cerrar.
-- La comprobación opcional de actualizaciones consulta únicamente `https://api.github.com/repos/SilverFeit/StikSound/releases/latest` sin enviar medios y guarda el resultado localmente.
-- Los sonidos descargados de MyInstants y los videos públicos procesados pertenecen a sus respectivos propietarios.
+- No existe un servidor de StikSound: tus imágenes, GIFs, videos, audios y grabaciones de cámara/micrófono se procesan localmente en tu dispositivo.
+- La biblioteca local solo se activa si tú das permiso y permanece únicamente en tu dispositivo.
+- La importación de enlaces públicos de Instagram y TikTok en escritorio es **opcional**, no usa cookies ni cuentas privadas y borra los archivos temporales automáticamente al cerrar o reiniciar.
+- La comprobación de actualizaciones solo consulta la última versión publicada en GitHub sin enviar ninguno de tus archivos.
+- Los sonidos de MyInstants y los videos públicos procesados pertenecen a sus respectivos autores.
 
 ---
 
@@ -302,14 +321,13 @@ Tras instalar la app de escritorio, el modo clásico funciona de inmediato; el e
 
 | Problema | Causa probable | Qué hacer |
 | --- | --- | --- |
-| URL social rechazada en Web o Extensión | Instagram/TikTok solo está disponible en Desktop 2.0 | Descarga el video primero y úsalo como archivo local (Web/Desktop), o abre la app de escritorio. |
-| Falta el extractor (`yt-dlp`) al importar URL social | Nunca viene preinstalado por defecto | Pulsa **Instalar** en el diálogo de importación social para descargar la versión fijada con SHA-256, o instala `yt-dlp` en tu `PATH` / `STIKSOUND_YTDLP`. |
-| Falta FFmpeg en escritorio o en `stiksound doctor` | En macOS no está en `PATH`, o el CLI no lo encuentra | Instala FFmpeg (`brew install ffmpeg` / `winget install Gyan.FFmpeg`) o apunta `STIKSOUND_FFMPEG` y `STIKSOUND_FFPROBE` al binario. |
-| La biblioteca está vacía o pide permiso otra vez | Rechazaste el consentimiento o limpiaste los datos del sitio | Acepta el diálogo al entrar en Biblioteca; en navegador usa escritorio o `.stiksound.zip` si limpias cookies/IndexedDB con frecuencia. |
-| El WebP animado falla o supera `500 KiB` | El clip es demasiado largo, complejo o rápido | Recorta la duración a menos segundos, usa un fragmento más corto o exporta como MP4 / WebM. |
-| Video fuente sin pista de audio | El clip elegido es mudo | Selecciona **Reemplazar** para ponerle un audio local/MyInstants/micrófono, o exporta en modo **Sin audio** en escritorio. |
-| El MP4 se envía como video normal en WhatsApp | Lo pegaste en el chat o usas PC/Web/iPhone | Usa Android con WhatsApp Beta en *Stickers → Crear → galería*, o exporta un WebP animado silencioso en Desktop. |
-| Enlace de MyInstants rechazado en la Web | Restricción CORS del navegador | Descarga el MP3 desde MyInstants y cárgalo como archivo local, o usa la extensión/escritorio. |
+| Enlace de Instagram o TikTok rechazado en Web o Extensión | Esa función solo está disponible en la app de escritorio | Descarga el video primero y ábrelo como archivo local, o usa StikSound Desktop. |
+| Pide instalar el extractor al pegar un enlace social | No viene preinstalado por defecto | Pulsa **Instalar** en la ventana de importación, o importa un video ya descargado en tu PC. |
+| Falta FFmpeg al editar video en macOS | macOS no trae FFmpeg preinstalado | Instala FFmpeg con `brew install ffmpeg` y vuelve a abrir StikSound. |
+| El WebP animado falla o pesa más de 500 KB | El clip es demasiado largo o tiene mucho movimiento | Recorta el tramo a menos segundos (p. ej. 5 s) o expórtalo como video MP4/WebM. |
+| El MP4 se envía como video normal en WhatsApp | Lo pegaste en el chat o usas PC, Web o iPhone | Usa Android con WhatsApp Beta (*Stickers → Crear → galería*) o exporta un WebP animado sin sonido en Desktop. |
+| Enlace de MyInstants rechazado en la Web | Restricción de seguridad del navegador | Descarga el MP3 en MyInstants y súbelo como archivo, o usa la extensión/escritorio. |
+| La biblioteca aparece vacía en el navegador | Rechazaste el permiso o borraste los datos del sitio | Acepta el aviso al abrir Biblioteca; si limpias el navegador seguido, usa la app de escritorio o guarda `.stiksound.zip`. |
 
 ---
 
