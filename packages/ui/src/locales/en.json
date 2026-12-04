@@ -67,6 +67,8 @@
   "socialEphemeralNotice": "Note: the downloaded source video is temporary and deleted on close or reset; saved projects store the generated sticker, not the original URL video.",
   "socialInstallExtractorBtn": "Install extractor",
   "socialInstallingExtractor": "Installing extractor...",
+  "socialFfmpegSystemMissing": "The video extractor (yt-dlp) is ready, but system FFmpeg/FFprobe was not found. On macOS install it with `brew install ffmpeg` (or set STIKSOUND_FFMPEG), then re-check.",
+  "socialRecheckFfmpegBtn": "Re-check FFmpeg",
   "socialAnalyzingVideo": "Analyzing video...",
   "socialPlatformDetected": "Detected: {platform}",
   "socialNoAudioBadge": "Video has no original sound",

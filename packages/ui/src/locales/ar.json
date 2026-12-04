@@ -67,6 +67,8 @@
   "socialEphemeralNotice": "ملاحظة: الفيديو الذي يتم تنزيله مؤقت ويُحذف عند الإغلاق أو إعادة الضبط؛ يحفظ المشروع الملصق الناتج فقط وليس الفيديو الأصلي.",
   "socialInstallExtractorBtn": "تثبيت الأداة",
   "socialInstallingExtractor": "جارٍ تثبيت الأداة...",
+  "socialFfmpegSystemMissing": "أداة الاستخراج (yt-dlp) جاهزة، لكن FFmpeg/FFprobe غير موجود على النظام. على macOS ثبّته عبر `brew install ffmpeg` (أو اضبط STIKSOUND_FFMPEG) ثم أعد الفحص.",
+  "socialRecheckFfmpegBtn": "إعادة فحص FFmpeg",
   "socialAnalyzingVideo": "جارٍ تحليل الفيديو...",
   "socialPlatformDetected": "تم التعرف على: {platform}",
   "socialNoAudioBadge": "الفيديو لا يحتوي على صوت أصلي",

@@ -111,5 +111,5 @@ describe("apps/cli ffmpeg helpers (cross-platform)", () => {
     await expect(
       runBinary(process.execPath, ["-e", "process.stdout.write('x'.repeat(5000))"], { maxOutputBytes: 100 })
     ).rejects.toThrowError(/file-too-large/);
-  });
+  }, 15_000);
 });

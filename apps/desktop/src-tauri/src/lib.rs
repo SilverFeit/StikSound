@@ -486,6 +486,7 @@ async fn cmd_extractor_status(
     state: State<'_, AppImportState>,
 ) -> Result<ExtractorToolStatus, String> {
     let mut status = state.tool_mgr.status().await;
+    status.ffmpeg_auto_installable = cfg!(target_os = "windows");
     match resolve_ffmpeg_for_app_with_source(state.resource_dir.as_deref(), &state.tool_mgr) {
         Some((_, _, src)) => {
             status.ffmpeg_available = true;
@@ -504,21 +505,25 @@ async fn cmd_install_extractor(
     state: State<'_, AppImportState>,
 ) -> Result<ExtractorToolStatus, String> {
     let current = state.tool_mgr.status().await;
+    let mut installed_ytdlp = false;
     if !current.available {
         state
             .tool_mgr
             .install_managed_ytdlp()
             .await
             .map_err(|e| e.to_string())?;
+        installed_ytdlp = true;
     }
 
     if resolve_ffmpeg_for_app_with_source(state.resource_dir.as_deref(), &state.tool_mgr).is_none()
     {
-        state
-            .tool_mgr
-            .install_managed_ffmpeg()
-            .await
-            .map_err(|e| e.to_string())?;
+        if cfg!(target_os = "windows") || !installed_ytdlp {
+            state
+                .tool_mgr
+                .install_managed_ffmpeg()
+                .await
+                .map_err(|e| e.to_string())?;
+        }
     }
 
     cmd_extractor_status(state).await
@@ -1638,5 +1643,18 @@ mod tests {
 
         let invalid = InvokeBody::Json(serde_json::json!({ "bad": "payload" }));
         assert!(decode_ipc_body(&invalid).is_err());
+    }
+
+    #[test]
+    fn macos_info_plist_declares_camera_and_microphone_usage_descriptions() {
+        let plist = include_str!("../Info.plist");
+        assert!(
+            plist.contains("<key>NSCameraUsageDescription</key>"),
+            "Info.plist must declare NSCameraUsageDescription for macOS camera capture"
+        );
+        assert!(
+            plist.contains("<key>NSMicrophoneUsageDescription</key>"),
+            "Info.plist must declare NSMicrophoneUsageDescription for macOS audio recording"
+        );
     }
 }

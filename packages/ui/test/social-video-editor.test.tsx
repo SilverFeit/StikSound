@@ -434,6 +434,74 @@ describe("StikSound 2.0 Social Video Editor UI", () => {
     expect(socialBridge.installExtractor).toHaveBeenCalledTimes(1);
   });
 
+  it("shows system-FFmpeg guidance and re-check button on macOS when FFmpeg is not auto-installable", async () => {
+    let ffmpegInstalled = false;
+    let ytdlpInstalled = false;
+    const socialBridge: SocialVideoBridge = {
+      getExtractorStatus: vi.fn(async () => ({
+        available: ytdlpInstalled,
+        source: ytdlpInstalled ? "managed" : "missing",
+        version: ytdlpInstalled ? "2026.11.23" : null,
+        ffmpeg_available: ffmpegInstalled,
+        ffmpeg_source: ffmpegInstalled ? "system" : "missing",
+        ffmpeg_auto_installable: false
+      })),
+      installExtractor: vi.fn(async () => {
+        ytdlpInstalled = true;
+        return {
+          available: true,
+          source: "managed",
+          version: "2026.11.23",
+          ffmpeg_available: false,
+          ffmpeg_source: "missing",
+          ffmpeg_auto_installable: false
+        };
+      }),
+      importSocialUrl: vi.fn(async () => makeJob()),
+      importLocalVideo: vi.fn(async () => makeJob()),
+      cancelJob: vi.fn(async () => undefined),
+      cleanupAllJobs: vi.fn(async () => undefined),
+      commitSticker: vi.fn(async () => ({
+        webp_bytes: new Uint8Array(),
+        duration_ms: 1000,
+        audio_mode: "none" as const,
+        size_bytes: 100,
+        frame_count: 10
+      })),
+      exportVideo: vi.fn(async () => new Uint8Array())
+    };
+
+    render(
+      <StikSoundMinimalApp
+        engine={createMockEngine()}
+        shell={{ socialVideo: socialBridge, saveArtifact: async () => undefined }}
+        initialLocale="es"
+        checkForUpdate={false}
+      />
+    );
+
+    fireEvent.click(screen.getByTestId("open-social-video-btn"));
+    await waitFor(() => {
+      expect(screen.getByTestId("extractor-install-banner")).toBeTruthy();
+    });
+
+    // Installing yt-dlp succeeds and transitions cleanly to manual FFmpeg guidance (no install loop)
+    fireEvent.click(screen.getByTestId("install-extractor-btn"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("extractor-install-banner")).toBeNull();
+      expect(screen.getByTestId("ffmpeg-manual-install-banner")).toBeTruthy();
+    });
+    expect(screen.getByTestId("ffmpeg-manual-install-banner").textContent).toContain("brew install ffmpeg");
+    expect(socialBridge.installExtractor).toHaveBeenCalledTimes(1);
+
+    // Once user installs FFmpeg on macOS, clicking Re-check clears the banner
+    ffmpegInstalled = true;
+    fireEvent.click(screen.getByTestId("recheck-ffmpeg-btn"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("ffmpeg-manual-install-banner")).toBeNull();
+    });
+  });
+
   it("routes Desktop camera video recordings into the 2.0 video editor while keeping camera photos in classic flow", async () => {
     const job = makeJob({ job_id: "job_cam_0003" });
     const importLocalVideo = vi.fn(async (_file: File) => job);

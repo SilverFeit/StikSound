@@ -19,6 +19,8 @@ export interface SocialVideoImportModalLabels {
   extractorMissing: string;
   installExtractorBtn: string;
   installingExtractor: string;
+  ffmpegSystemMissing?: string;
+  recheckFfmpegBtn?: string;
   analyzingVideo: string;
   platformDetected: string;
   ephemeralNotice?: string;
@@ -52,6 +54,7 @@ export const SocialVideoImportModal: React.FC<SocialVideoImportModalProps> = ({
   const [url, setUrl] = useState(initialUrl);
   const [extractorStatus, setExtractorStatus] = useState<ExtractorToolStatus | null>(null);
   const [installingExtractor, setInstallingExtractor] = useState(false);
+  const [recheckingTools, setRecheckingTools] = useState(false);
   const [importing, setImporting] = useState(false);
   const [progress, setProgress] = useState<VideoImportProgress | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
@@ -93,8 +96,28 @@ export const SocialVideoImportModal: React.FC<SocialVideoImportModalProps> = ({
       const localized = formatError(err, locale);
       setErrorText(`${localized.title} ${localized.action}`);
       setHighlightFallback(true);
+      try {
+        const refreshed = await bridge.getExtractorStatus();
+        setExtractorStatus(refreshed);
+      } catch {
+        // Keep previous status if refresh fails
+      }
     } finally {
       setInstallingExtractor(false);
+    }
+  };
+
+  const handleRecheckTools = async () => {
+    setRecheckingTools(true);
+    setErrorText(null);
+    try {
+      const refreshed = await bridge.getExtractorStatus();
+      setExtractorStatus(refreshed);
+    } catch (err) {
+      const localized = formatError(err, locale);
+      setErrorText(`${localized.title} ${localized.action}`);
+    } finally {
+      setRecheckingTools(false);
     }
   };
 
@@ -139,7 +162,8 @@ export const SocialVideoImportModal: React.FC<SocialVideoImportModalProps> = ({
           available: false,
           source: "missing",
           ffmpeg_available: prev?.ffmpeg_available,
-          ffmpeg_source: prev?.ffmpeg_source
+          ffmpeg_source: prev?.ffmpeg_source,
+          ffmpeg_auto_installable: prev?.ffmpeg_auto_installable
         }));
       }
       if (rawMsg.includes("ffmpeg-unavailable")) {
@@ -149,7 +173,8 @@ export const SocialVideoImportModal: React.FC<SocialVideoImportModalProps> = ({
           path: prev?.path ?? null,
           version: prev?.version ?? null,
           ffmpeg_available: false,
-          ffmpeg_source: "missing"
+          ffmpeg_source: "missing",
+          ffmpeg_auto_installable: prev?.ffmpeg_auto_installable
         }));
       }
       const localized = formatError(err, locale);
@@ -192,7 +217,8 @@ export const SocialVideoImportModal: React.FC<SocialVideoImportModalProps> = ({
           path: prev?.path ?? null,
           version: prev?.version ?? null,
           ffmpeg_available: false,
-          ffmpeg_source: "missing"
+          ffmpeg_source: "missing",
+          ffmpeg_auto_installable: prev?.ffmpeg_auto_installable
         }));
       }
       const localized = formatError(err, locale);
@@ -200,9 +226,18 @@ export const SocialVideoImportModal: React.FC<SocialVideoImportModalProps> = ({
     }
   };
 
+  const canAutoInstallFfmpeg = extractorStatus?.ffmpeg_auto_installable !== false;
   const needsToolInstall =
     extractorStatus !== null &&
-    (!extractorStatus.available || extractorStatus.ffmpeg_available === false);
+    (!extractorStatus.available || (extractorStatus.ffmpeg_available === false && canAutoInstallFfmpeg));
+  const needsManualFfmpeg =
+    extractorStatus !== null &&
+    extractorStatus.available &&
+    extractorStatus.ffmpeg_available === false &&
+    !canAutoInstallFfmpeg;
+  const fallbackFfmpegCopy = formatError("ffmpeg-unavailable", locale);
+  const manualFfmpegMessage =
+    labels.ffmpegSystemMissing ?? `${fallbackFfmpegCopy.title} ${fallbackFfmpegCopy.action}`;
 
   return (
     <div
@@ -241,6 +276,21 @@ export const SocialVideoImportModal: React.FC<SocialVideoImportModalProps> = ({
               onClick={handleInstallExtractor}
             >
               {installingExtractor ? labels.installingExtractor : labels.installExtractorBtn}
+            </button>
+          </div>
+        )}
+
+        {needsManualFfmpeg && (
+          <div className="stik-extractor-banner" data-testid="ffmpeg-manual-install-banner">
+            <p className="stik-extractor-text">{manualFfmpegMessage}</p>
+            <button
+              type="button"
+              data-testid="recheck-ffmpeg-btn"
+              className="stik-pill-btn stik-pill-accent"
+              disabled={recheckingTools || importing}
+              onClick={handleRecheckTools}
+            >
+              {labels.recheckFfmpegBtn ?? "Re-check FFmpeg"}
             </button>
           </div>
         )}

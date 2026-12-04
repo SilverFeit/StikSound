@@ -67,6 +67,8 @@
   "socialEphemeralNotice": "提示：下载的原视频仅为临时文件，关闭或重置后会删除；项目文件仅保存生成的贴纸，不保留原视频链接内容。",
   "socialInstallExtractorBtn": "安装提取器",
   "socialInstallingExtractor": "正在安装提取器...",
+  "socialFfmpegSystemMissing": "提取器（yt-dlp）已就绪，但系统中未检测到 FFmpeg/FFprobe。在 macOS 上请运行 `brew install ffmpeg`（或设置 STIKSOUND_FFMPEG），然后重新检测。",
+  "socialRecheckFfmpegBtn": "重新检测 FFmpeg",
   "socialAnalyzingVideo": "正在分析视频...",
   "socialPlatformDetected": "已识别：{platform}",
   "socialNoAudioBadge": "该视频没有原始音频",

@@ -2163,6 +2163,8 @@ function inferVideoMimeType(bytes: Uint8Array, name: string): string {
             extractorMissing: copy.socialExtractorMissing,
             installExtractorBtn: copy.socialInstallExtractorBtn,
             installingExtractor: copy.socialInstallingExtractor,
+            ffmpegSystemMissing: copy.socialFfmpegSystemMissing,
+            recheckFfmpegBtn: copy.socialRecheckFfmpegBtn,
             analyzingVideo: copy.socialAnalyzingVideo,
             platformDetected: copy.socialPlatformDetected,
             ephemeralNotice: copy.socialEphemeralNotice

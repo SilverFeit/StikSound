@@ -67,6 +67,8 @@
   "socialEphemeralNotice": "Примечание: скачанное видео временное и удаляется при закрытии или сбросе; проект сохраняет готовый стикер, а не исходное видео по ссылке.",
   "socialInstallExtractorBtn": "Установить загрузчик",
   "socialInstallingExtractor": "Установка загрузчика...",
+  "socialFfmpegSystemMissing": "Загрузчик (yt-dlp) готов, но в системе не найден FFmpeg/FFprobe. В macOS установите его через `brew install ffmpeg` (или задайте STIKSOUND_FFMPEG) и проверьте снова.",
+  "socialRecheckFfmpegBtn": "Проверить FFmpeg снова",
   "socialAnalyzingVideo": "Анализ видео...",
   "socialPlatformDetected": "Обнаружено: {platform}",
   "socialNoAudioBadge": "У видео нет оригинального звука",

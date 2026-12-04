@@ -67,6 +67,8 @@
   "socialEphemeralNotice": "Hinweis: Das heruntergeladene Video ist temporär und wird beim Schließen oder Zurücksetzen gelöscht; gespeicherte Projekte enthalten den erzeugten Sticker, nicht das Originalvideo.",
   "socialInstallExtractorBtn": "Extraktor installieren",
   "socialInstallingExtractor": "Installiere Extraktor...",
+  "socialFfmpegSystemMissing": "Der Extraktor (yt-dlp) ist bereit, aber FFmpeg/FFprobe fehlt im System. Installiere es unter macOS mit `brew install ffmpeg` (oder setze STIKSOUND_FFMPEG) und prüfe erneut.",
+  "socialRecheckFfmpegBtn": "FFmpeg erneut prüfen",
   "socialAnalyzingVideo": "Video wird analysiert...",
   "socialPlatformDetected": "Erkannt: {platform}",
   "socialNoAudioBadge": "Video hat keinen Originalton",

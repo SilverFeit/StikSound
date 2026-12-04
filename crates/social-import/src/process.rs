@@ -113,6 +113,8 @@ pub struct ExtractorToolStatus {
     pub ffmpeg_available: bool,
     #[serde(default)]
     pub ffmpeg_source: Option<String>,
+    #[serde(default)]
+    pub ffmpeg_auto_installable: bool,
 }
 
 /// Computes lowercase hex SHA-256 of bytes.
@@ -324,6 +326,7 @@ impl ToolManager {
     pub async fn status(&self) -> ExtractorToolStatus {
         let managed_ffmpeg = self.resolve_managed_ffmpeg_binaries().is_some();
         let ffmpeg_source = Some(if managed_ffmpeg { "managed" } else { "missing" }.to_string());
+        let ffmpeg_auto_installable = cfg!(target_os = "windows");
 
         let Some((bin, source)) = self.resolve_ytdlp_binary() else {
             return ExtractorToolStatus {
@@ -333,6 +336,7 @@ impl ToolManager {
                 version: None,
                 ffmpeg_available: managed_ffmpeg,
                 ffmpeg_source,
+                ffmpeg_auto_installable,
             };
         };
 
@@ -358,6 +362,7 @@ impl ToolManager {
             version: ver,
             ffmpeg_available: managed_ffmpeg,
             ffmpeg_source,
+            ffmpeg_auto_installable,
         }
     }
 
@@ -434,8 +439,8 @@ impl ToolManager {
     /// verified against both the release `checksums.sha256` manifest and the pinned SHA-256 digest.
     pub async fn install_managed_ffmpeg(&self) -> Result<(PathBuf, PathBuf), SocialImportError> {
         if !cfg!(target_os = "windows") {
-            return Err(SocialImportError::ExtractorUnavailable(
-                "Automatic FFmpeg download is currently supported on Windows; install FFmpeg via your system package manager or set STIKSOUND_FFMPEG"
+            return Err(SocialImportError::FfmpegUnavailable(
+                "Automatic FFmpeg download is currently supported on Windows; on macOS install FFmpeg via Homebrew (`brew install ffmpeg`) or set STIKSOUND_FFMPEG"
                     .to_string(),
             ));
         }
@@ -848,5 +853,32 @@ mod tests {
         fs::create_dir_all(&tmp_bad).unwrap();
         assert!(extract_safe_ffmpeg_zip(bad.get_ref(), &tmp_bad).is_err());
         let _ = fs::remove_dir_all(&tmp_bad);
+    }
+
+    #[tokio::test]
+    async fn status_reports_ffmpeg_auto_installable_and_non_windows_install_returns_ffmpeg_unavailable() {
+        let tmp = std::env::temp_dir().join(format!(
+            "stiksound_ffmpeg_platform_test_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        let mgr = ToolManager::new(tmp.clone());
+
+        let status = mgr.status().await;
+        assert_eq!(status.ffmpeg_auto_installable, cfg!(target_os = "windows"));
+
+        #[cfg(not(target_os = "windows"))]
+        {
+            let err = mgr.install_managed_ffmpeg().await.unwrap_err();
+            assert!(
+                matches!(err, SocialImportError::FfmpegUnavailable(_)),
+                "Expected FfmpegUnavailable on non-Windows, got: {err:?}"
+            );
+            assert!(err.to_string().starts_with("ffmpeg-unavailable:"));
+            assert_eq!(err.code(), "ffmpeg-unavailable");
+        }
+
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

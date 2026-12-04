@@ -523,39 +523,39 @@ export const ERROR_CATALOG: Record<StikSoundErrorCode, Record<LocaleCode, Locali
   "ffmpeg-unavailable": {
     es: {
       title: "Falta el motor de video (FFmpeg/FFprobe) en este equipo.",
-      action: "Pulsa Instalar arriba para descargarlo automáticamente o instala FFmpeg en tu sistema."
+      action: "En Windows pulsa Instalar arriba; en macOS instálalo con `brew install ffmpeg` o configura STIKSOUND_FFMPEG."
     },
     en: {
       title: "The video engine (FFmpeg/FFprobe) is missing on this machine.",
-      action: "Click Install above to download it automatically, or install FFmpeg on your system."
+      action: "On Windows click Install above; on macOS install it with `brew install ffmpeg` or set STIKSOUND_FFMPEG."
     },
     pt: {
       title: "O mecanismo de vídeo (FFmpeg/FFprobe) não está instalado neste computador.",
-      action: "Clique em Instalar acima para baixar automaticamente ou instale o FFmpeg no sistema."
+      action: "No Windows clique em Instalar acima; no macOS instale com `brew install ffmpeg` ou defina STIKSOUND_FFMPEG."
     },
     fr: {
       title: "Le moteur vidéo (FFmpeg/FFprobe) est introuvable sur cet ordinateur.",
-      action: "Cliquez sur Installer ci-dessus pour le télécharger automatiquement ou installez FFmpeg."
+      action: "Sous Windows, cliquez sur Installer ci-dessus ; sous macOS, installez-le avec `brew install ffmpeg` ou définissez STIKSOUND_FFMPEG."
     },
     de: {
       title: "Die Video-Engine (FFmpeg/FFprobe) fehlt auf diesem Computer.",
-      action: "Klicke oben auf Installieren, um sie automatisch herunterzuladen, oder installiere FFmpeg."
+      action: "Klicke unter Windows oben auf Installieren; installiere FFmpeg unter macOS mit `brew install ffmpeg` oder setze STIKSOUND_FFMPEG."
     },
     it: {
       title: "Il motore video (FFmpeg/FFprobe) non è presente su questo computer.",
-      action: "Fai clic su Installa sopra per scaricarlo automaticamente oppure installa FFmpeg sul sistema."
+      action: "Su Windows fai clic su Installa sopra; su macOS installalo con `brew install ffmpeg` o imposta STIKSOUND_FFMPEG."
     },
     ru: {
       title: "Видеодвижок (FFmpeg/FFprobe) не найден на этом компьютере.",
-      action: "Нажмите «Установить» выше для автоматической загрузки или установите FFmpeg в систему."
+      action: "В Windows нажмите «Установить» выше; в macOS установите через `brew install ffmpeg` или задайте STIKSOUND_FFMPEG."
     },
     zh: {
       title: "此设备上缺少视频引擎（FFmpeg/FFprobe）。",
-      action: "请点击上方「安装」自动下载，或在系统中安装 FFmpeg。"
+      action: "Windows 请点击上方「安装」；macOS 请运行 `brew install ffmpeg` 或设置 STIKSOUND_FFMPEG。"
     },
     ar: {
       title: "محرك الفيديو (FFmpeg/FFprobe) غير موجود على هذا الجهاز.",
-      action: "انقر على «تثبيت» أعلاه لتنزيله تلقائيًا، أو ثبّت FFmpeg على نظامك."
+      action: "على Windows انقر على «تثبيت» أعلاه؛ على macOS ثبّته عبر `brew install ffmpeg` أو اضبط STIKSOUND_FFMPEG."
     }
   },
   "remote-unavailable": {

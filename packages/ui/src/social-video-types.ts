@@ -7,6 +7,7 @@ export interface ExtractorToolStatus {
   version?: string | null;
   ffmpeg_available?: boolean;
   ffmpeg_source?: string | null;
+  ffmpeg_auto_installable?: boolean;
 }
 
 export interface VideoImportProgress {

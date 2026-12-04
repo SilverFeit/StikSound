@@ -69,9 +69,50 @@ async function rawPut(storeName: string, key: string, value: unknown): Promise<v
   }
 }
 
+function ensureMemoryLocalStorage(): Storage {
+  const existing = (globalThis as { localStorage?: Partial<Storage> }).localStorage;
+  if (existing && typeof existing.clear === "function" && typeof existing.getItem === "function") {
+    return existing as Storage;
+  }
+  const map = new Map<string, string>();
+  const storage: Storage = {
+    get length() {
+      return map.size;
+    },
+    clear() {
+      map.clear();
+    },
+    getItem(key: string) {
+      return map.has(key) ? map.get(key)! : null;
+    },
+    key(index: number) {
+      return Array.from(map.keys())[index] ?? null;
+    },
+    removeItem(key: string) {
+      map.delete(key);
+    },
+    setItem(key: string, value: string) {
+      map.set(String(key), String(value));
+    }
+  };
+  Object.defineProperty(globalThis, "localStorage", {
+    value: storage,
+    configurable: true,
+    writable: true
+  });
+  if (typeof window !== "undefined") {
+    Object.defineProperty(window, "localStorage", {
+      value: storage,
+      configurable: true,
+      writable: true
+    });
+  }
+  return storage;
+}
+
 describe("IndexedDB library store", () => {
   beforeEach(async () => {
-    localStorage.clear();
+    ensureMemoryLocalStorage().clear();
     vi.restoreAllMocks();
     await deleteLibraryDatabase();
   });

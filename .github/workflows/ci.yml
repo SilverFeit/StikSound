@@ -51,11 +51,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - name: Provision FFmpeg (macOS)
+        if: matrix.os == 'macos-latest'
+        run: |
+          if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; then
+            brew install ffmpeg
+          fi
+          ffmpeg -version | head -n 2
       - name: Provision pinned LGPL FFmpeg (Windows)
         if: matrix.os == 'windows-latest'
         shell: pwsh
@@ -83,6 +90,19 @@ jobs:
         run: |
           cargo test -p stiksound-project-store
           cargo test -p stiksound-social-import --lib
+      - name: Run Rust workspace + desktop unit tests with FFmpeg (macOS)
+        if: matrix.os == 'macos-latest'
+        run: |
+          cargo test -p stiksound-project-store
+          cargo test -p stiksound-audio-engine
+          cargo test -p stiksound-image-engine
+          cargo test -p stiksound-video-engine
+          cargo test -p stiksound-social-import
+          mkdir -p apps/desktop/dist
+          if [ ! -f apps/desktop/dist/index.html ]; then
+            printf '<!doctype html><html><body></body></html>' > apps/desktop/dist/index.html
+          fi
+          cargo test -p stiksound-desktop --lib
       - name: Run Rust workspace + desktop unit tests with FFmpeg (Windows)
         if: matrix.os == 'windows-latest'
         shell: pwsh

@@ -19,6 +19,8 @@ pub enum SocialImportError {
     Cancelled(String),
     #[error("extractor-unavailable: {0}")]
     ExtractorUnavailable(String),
+    #[error("ffmpeg-unavailable: {0}")]
+    FfmpegUnavailable(String),
     #[error("encode-failed: {0}")]
     Internal(String),
 }
@@ -34,6 +36,7 @@ impl SocialImportError {
             Self::UnsupportedVideo(_) => "unsupported-video",
             Self::Cancelled(_) => "import-cancelled",
             Self::ExtractorUnavailable(_) => "extractor-unavailable",
+            Self::FfmpegUnavailable(_) => "ffmpeg-unavailable",
             Self::Internal(_) => "encode-failed",
         }
     }

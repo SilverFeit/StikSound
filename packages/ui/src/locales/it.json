@@ -67,6 +67,8 @@
   "socialEphemeralNotice": "Nota: il video scaricato è temporaneo e viene eliminato alla chiusura o al reset; i progetti salvati conservano lo sticker generato, non il video originale.",
   "socialInstallExtractorBtn": "Installa estrattore",
   "socialInstallingExtractor": "Installazione estrattore...",
+  "socialFfmpegSystemMissing": "L'estrattore (yt-dlp) è pronto, ma FFmpeg/FFprobe non è presente sul sistema. Su macOS installalo con `brew install ffmpeg` (o imposta STIKSOUND_FFMPEG) e ricontrolla.",
+  "socialRecheckFfmpegBtn": "Ricontrolla FFmpeg",
   "socialAnalyzingVideo": "Analisi del video...",
   "socialPlatformDetected": "Rilevato: {platform}",
   "socialNoAudioBadge": "Il video non ha audio originale",
