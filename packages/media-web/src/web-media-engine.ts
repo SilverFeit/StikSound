@@ -30,6 +30,12 @@ import {
 } from "./gif-scheduler";
 import { compositeRgbaOnMatte, cropAndFitSquareRgba } from "./image-utils";
 import { sniffAudioContainer, sniffImageHeader, sniffVideoContainer } from "./sniffers";
+import {
+  drawStatusCompositeFrame,
+  prepareStatusBackground,
+  selectH264CodecCandidates,
+  type StatusBackgroundRenderer
+} from "./status-renderer";
 import { clipTimeSec, drawCroppedFrame, openVideo, seekVideo, type OpenedVideo } from "./video-utils";
 
 /** Frame rate used when a video clip is the sticker source. Each frame costs one seek. */
@@ -357,67 +363,45 @@ export class WebMediaEngine implements MediaEngine {
       typeof OffscreenCanvas !== "undefined"
     ) {
       const isWebm = request.container === "webm-alpha";
+      const statusCfg = !isWebm ? request.status : undefined;
       const size = await this.stickerSize(request);
       const crop = computeSquareCrop(size.width, size.height, request.cropX ?? 0.5, request.cropY ?? 0.5);
+      const outWidth = statusCfg ? statusCfg.width : crop.outputSize;
+      const outHeight = statusCfg ? statusCfg.height : crop.outputSize;
 
       const videoCandidates: ExtendedVideoEncoderConfig[] = isWebm
         ? [
             {
               codec: "vp09.00.10.08",
-              width: crop.outputSize,
-              height: crop.outputSize,
+              width: outWidth,
+              height: outHeight,
               bitrate: 1_200_000,
               framerate: 24,
               alpha: "keep"
             },
             {
               codec: "vp09.00.10.08",
-              width: crop.outputSize,
-              height: crop.outputSize,
+              width: outWidth,
+              height: outHeight,
               bitrate: 1_200_000,
               framerate: 24
             },
             {
               codec: "vp8",
-              width: crop.outputSize,
-              height: crop.outputSize,
+              width: outWidth,
+              height: outHeight,
               bitrate: 1_200_000,
               framerate: 24
             }
           ]
-        : [
-            {
-              codec: "avc1.42001E",
-              width: crop.outputSize,
-              height: crop.outputSize,
-              bitrate: 1_200_000,
-              framerate: 24,
-              avc: { format: "avc" }
-            },
-            {
-              codec: "avc1.42E01E",
-              width: crop.outputSize,
-              height: crop.outputSize,
-              bitrate: 1_200_000,
-              framerate: 24,
-              avc: { format: "avc" }
-            },
-            {
-              codec: "avc1.4D401E",
-              width: crop.outputSize,
-              height: crop.outputSize,
-              bitrate: 1_200_000,
-              framerate: 24,
-              avc: { format: "avc" }
-            },
-            {
-              codec: "avc1.42001E",
-              width: crop.outputSize,
-              height: crop.outputSize,
-              bitrate: 1_200_000,
-              framerate: 24
-            }
-          ];
+        : selectH264CodecCandidates(outWidth, outHeight).map((c) => ({
+            codec: c.codec,
+            width: outWidth,
+            height: outHeight,
+            bitrate: c.bitrate,
+            framerate: 24,
+            ...(c.avc ? { avc: c.avc } : {})
+          }));
 
       // Safari and macOS WKWebView can encode Opus but not AAC. Opus is valid inside MP4.
       const audioCandidates: Array<{ codec: string; bitrates: number[] }> = isWebm
@@ -456,12 +440,25 @@ export class WebMediaEngine implements MediaEngine {
         }
 
         if (chosenVideoConfig && chosenAudioConfig) {
+          // Safari/iOS WebCodecs cannot encode AAC (mp4a.40.2) and falls back to Opus-in-MP4,
+          // which WhatsApp Status on iOS may reject or mute. Prefer MediaRecorder MP4 (H.264+AAC) if available.
+          if (
+            statusCfg &&
+            chosenAudioConfig.codec === "opus" &&
+            typeof MediaRecorder !== "undefined" &&
+            typeof document !== "undefined" &&
+            MediaRecorder.isTypeSupported("video/mp4")
+          ) {
+            return await this.renderVideoWithMediaRecorder(request, durationMs);
+          }
+
           return await this.renderVideoWithWebCodecs(
             request,
             durationMs,
             chosenVideoConfig,
             chosenAudioConfig,
-            crop.outputSize
+            outWidth,
+            outHeight
           );
         }
       } catch {
@@ -499,7 +496,8 @@ export class WebMediaEngine implements MediaEngine {
     durationMs: number,
     videoConfig: ExtendedVideoEncoderConfig,
     audioConfig: AudioEncoderConfig,
-    outputSize: number
+    outWidth: number,
+    outHeight: number
   ): Promise<VideoRenderResult> {
     const rawPcm: PcmMono48k = request.audioBytes
       ? await this.renderAudio(request.audioBytes, {
@@ -516,9 +514,8 @@ export class WebMediaEngine implements MediaEngine {
     const pcm = this.padPcmToDuration(rawPcm, durationMs);
 
     const isWebm = request.container === "webm-alpha";
+    const statusCfg = !isWebm ? request.status : undefined;
     const isClip = isVideoFormat(request.stickerFormat);
-    // Image/GIF frames are prepared up front; clip frames are drawn and encoded one at a time.
-    const framesToRender = isClip ? [] : await this.decodeVideoFrames(request, durationMs, outputSize);
 
     const mp4Target = isWebm ? null : new Mp4Target();
     const webmTarget = isWebm ? new WebmTarget() : null;
@@ -526,7 +523,7 @@ export class WebMediaEngine implements MediaEngine {
     const mp4Muxer = mp4Target
       ? new Mp4Muxer({
           target: mp4Target,
-          video: { codec: "avc", width: outputSize, height: outputSize },
+          video: { codec: "avc", width: outWidth, height: outHeight },
           audio: { codec: mp4AudioCodec, sampleRate: 48000, numberOfChannels: 1 },
           fastStart: "in-memory"
         })
@@ -536,8 +533,8 @@ export class WebMediaEngine implements MediaEngine {
           target: webmTarget,
           video: {
             codec: videoConfig.codec.startsWith("vp8") ? "V_VP8" : "V_VP9",
-            width: outputSize,
-            height: outputSize,
+            width: outWidth,
+            height: outHeight,
             alpha: videoConfig.alpha === "keep"
           },
           audio: { codec: "A_OPUS", sampleRate: 48000, numberOfChannels: 1 }
@@ -567,17 +564,58 @@ export class WebMediaEngine implements MediaEngine {
     });
     audioEncoder.configure(audioConfig);
 
-    if (isClip) {
-      await this.encodeClipFrames(request, durationMs, outputSize, videoEncoder);
-    }
-    for (let i = 0; i < framesToRender.length; i++) {
-      const f = framesToRender[i]!;
-      const vf = new VideoFrame(f.canvas, {
-        timestamp: f.timestampUs,
-        duration: f.durationUs
-      });
-      videoEncoder.encode(vf, { keyFrame: f.keyFrame });
-      vf.close();
+    if (statusCfg) {
+      const bg = await prepareStatusBackground(statusCfg.background, outWidth, outHeight);
+      try {
+        if (isClip) {
+          await this.encodeClipFrames(request, durationMs, outWidth, videoEncoder, statusCfg, bg);
+        } else {
+          const alphaStickerFrames = await this.decodeVideoFrames(
+            { ...request, container: "webm-alpha" },
+            durationMs,
+            outWidth,
+            true
+          );
+          const compositeCanvas = new OffscreenCanvas(outWidth, outHeight);
+          const compositeCtx = compositeCanvas.getContext("2d");
+          if (!compositeCtx) throw new StikSoundError("encode-failed", "2D context unavailable.");
+
+          for (let i = 0; i < alphaStickerFrames.length; i++) {
+            const f = alphaStickerFrames[i]!;
+            drawStatusCompositeFrame(
+              compositeCtx,
+              bg,
+              (ctx, dx, dy, dw, dh) => ctx.drawImage(f.canvas, dx, dy, dw, dh),
+              outWidth,
+              outHeight,
+              statusCfg.placement
+            );
+            const vf = new VideoFrame(compositeCanvas, {
+              timestamp: f.timestampUs,
+              duration: f.durationUs
+            });
+            videoEncoder.encode(vf, { keyFrame: f.keyFrame });
+            vf.close();
+          }
+        }
+      } finally {
+        bg.dispose();
+      }
+    } else {
+      // Image/GIF frames are prepared up front; clip frames are drawn and encoded one at a time.
+      const framesToRender = isClip ? [] : await this.decodeVideoFrames(request, durationMs, outWidth, false);
+      if (isClip) {
+        await this.encodeClipFrames(request, durationMs, outWidth, videoEncoder);
+      }
+      for (let i = 0; i < framesToRender.length; i++) {
+        const f = framesToRender[i]!;
+        const vf = new VideoFrame(f.canvas, {
+          timestamp: f.timestampUs,
+          duration: f.durationUs
+        });
+        videoEncoder.encode(vf, { keyFrame: f.keyFrame });
+        vf.close();
+      }
     }
 
     const isOpusAudio = audioConfig.codec === "opus";
@@ -630,20 +668,47 @@ export class WebMediaEngine implements MediaEngine {
     request: VideoRenderRequest,
     durationMs: number,
     outputSize: number,
-    encoder: VideoEncoder
+    encoder: VideoEncoder,
+    statusCfg?: VideoRenderRequest["status"],
+    statusBg?: StatusBackgroundRenderer
   ): Promise<void> {
     const video = await openVideo(request.stickerBytes, request.stickerFormat as VideoFormat);
     try {
-      const canvas = new OffscreenCanvas(outputSize, outputSize);
+      const outWidth = statusCfg ? statusCfg.width : outputSize;
+      const outHeight = statusCfg ? statusCfg.height : outputSize;
+      const canvas = new OffscreenCanvas(outWidth, outHeight);
       const ctx = canvas.getContext("2d");
       if (!ctx) throw new StikSoundError("encode-failed", "2D context unavailable.");
       const matte = request.container === "webm-alpha" ? null : request.matteColor;
+      const stickerCrop = computeSquareCrop(video.width, video.height, request.cropX ?? 0.5, request.cropY ?? 0.5);
       const stepUs = Math.round(1_000_000 / CLIP_FPS);
       const totalUs = durationMs * 1000;
       let index = 0;
       for (let t = 0; t < totalUs; t += stepUs, index++) {
         await seekVideo(video.el, clipTimeSec(request.videoOffsetMs ?? 0, t / 1000, video.durationMs));
-        drawCroppedFrame(ctx, video, request.cropX ?? 0.5, request.cropY ?? 0.5, matte);
+        if (statusCfg && statusBg) {
+          drawStatusCompositeFrame(
+            ctx,
+            statusBg,
+            (targetCtx, dx, dy, dw, dh) =>
+              targetCtx.drawImage(
+                video.el,
+                stickerCrop.srcX,
+                stickerCrop.srcY,
+                stickerCrop.cropSide,
+                stickerCrop.cropSide,
+                dx,
+                dy,
+                dw,
+                dh
+              ),
+            outWidth,
+            outHeight,
+            statusCfg.placement
+          );
+        } else {
+          drawCroppedFrame(ctx, video, request.cropX ?? 0.5, request.cropY ?? 0.5, matte);
+        }
         const frame = new VideoFrame(canvas, { timestamp: t, duration: Math.min(stepUs, totalUs - t) });
         encoder.encode(frame, { keyFrame: index % 24 === 0 });
         frame.close();
@@ -666,6 +731,7 @@ export class WebMediaEngine implements MediaEngine {
 
     let clip: OpenedVideo | null = null;
     let imgUrl = "";
+    let statusBg: StatusBackgroundRenderer | null = null;
 
     try {
       const rawPcm: PcmMono48k = request.audioBytes
@@ -684,17 +750,26 @@ export class WebMediaEngine implements MediaEngine {
 
       const size = await this.stickerSize(request);
       const crop = computeSquareCrop(size.width, size.height, request.cropX ?? 0.5, request.cropY ?? 0.5);
+      const isWebm = request.container === "webm-alpha";
+      const statusCfg = !isWebm ? request.status : undefined;
+      const outWidth = statusCfg ? statusCfg.width : crop.outputSize;
+      const outHeight = statusCfg ? statusCfg.height : crop.outputSize;
+
+      if (statusCfg) {
+        statusBg = await prepareStatusBackground(statusCfg.background, outWidth, outHeight);
+      }
+
       const canvas = document.createElement("canvas");
-      canvas.width = crop.outputSize;
-      canvas.height = crop.outputSize;
+      canvas.width = outWidth;
+      canvas.height = outHeight;
       const ctx = canvas.getContext("2d");
       if (!ctx || typeof canvas.captureStream !== "function") {
         throw new StikSoundError("unsupported-codec", "Canvas captureStream is not available.");
       }
 
-      const isWebm = request.container === "webm-alpha";
       const isClip = isVideoFormat(request.stickerFormat);
       let gifImageDatas: ImageData[] | null = null;
+      let gifCanvases: HTMLCanvasElement[] | null = null;
       let gifCumEndMs: number[] = [];
       let gifCycleMs = 1;
       let imgEl: HTMLImageElement | null = null;
@@ -707,11 +782,22 @@ export class WebMediaEngine implements MediaEngine {
       } else {
         if (request.animated && request.stickerFormat === "gif") {
           try {
-            const decodedGif = prepareAnimatedGifFrames(request);
+            const decodedGif = prepareAnimatedGifFrames(
+              statusCfg ? { ...request, container: "webm-alpha" } : request
+            );
             if (decodedGif.length > 0) {
               gifImageDatas = decodedGif.map(
                 (f) => new ImageData(new Uint8ClampedArray(f.rgba), f.width, f.height)
               );
+              if (statusCfg) {
+                gifCanvases = gifImageDatas.map((imgData) => {
+                  const c = document.createElement("canvas");
+                  c.width = imgData.width;
+                  c.height = imgData.height;
+                  c.getContext("2d")?.putImageData(imgData, 0, 0);
+                  return c;
+                });
+              }
               let acc = 0;
               gifCumEndMs = decodedGif.map((f) => {
                 acc += f.delayMs;
@@ -724,6 +810,7 @@ export class WebMediaEngine implements MediaEngine {
               throw error;
             }
             gifImageDatas = null;
+            gifCanvases = null;
           }
         }
 
@@ -752,7 +839,55 @@ export class WebMediaEngine implements MediaEngine {
       const startedAt = performance.now();
 
       const drawSticker = () => {
-        if (clip) {
+        if (statusCfg && statusBg) {
+          drawStatusCompositeFrame(
+            ctx,
+            statusBg,
+            (targetCtx, dx, dy, dw, dh) => {
+              if (clip) {
+                const clipCrop = computeSquareCrop(
+                  clip.width,
+                  clip.height,
+                  request.cropX ?? 0.5,
+                  request.cropY ?? 0.5
+                );
+                targetCtx.drawImage(
+                  clip.el,
+                  clipCrop.srcX,
+                  clipCrop.srcY,
+                  clipCrop.cropSide,
+                  clipCrop.cropSide,
+                  dx,
+                  dy,
+                  dw,
+                  dh
+                );
+              } else if (gifCanvases && gifCanvases.length > 0) {
+                const elapsed = (performance.now() - startedAt) % gifCycleMs;
+                let idx = 0;
+                while (idx < gifCumEndMs.length - 1 && elapsed >= gifCumEndMs[idx]!) {
+                  idx++;
+                }
+                targetCtx.drawImage(gifCanvases[idx]!, dx, dy, dw, dh);
+              } else if (imgEl) {
+                targetCtx.drawImage(
+                  imgEl,
+                  crop.srcX,
+                  crop.srcY,
+                  crop.cropSide,
+                  crop.cropSide,
+                  dx,
+                  dy,
+                  dw,
+                  dh
+                );
+              }
+            },
+            outWidth,
+            outHeight,
+            statusCfg.placement
+          );
+        } else if (clip) {
           drawCroppedFrame(ctx, clip, request.cropX ?? 0.5, request.cropY ?? 0.5, isWebm ? null : request.matteColor);
         } else if (gifImageDatas && gifImageDatas.length > 0) {
           const elapsed = (performance.now() - startedAt) % gifCycleMs;
@@ -831,6 +966,7 @@ export class WebMediaEngine implements MediaEngine {
       };
     } finally {
       if (imgUrl) URL.revokeObjectURL(imgUrl);
+      statusBg?.dispose();
       clip?.dispose();
       await audioCtx.close().catch(() => undefined);
     }
@@ -839,9 +975,10 @@ export class WebMediaEngine implements MediaEngine {
   private async decodeVideoFrames(
     request: VideoRenderRequest,
     durationMs: number,
-    outputSize: number
+    outputSize: number,
+    preserveAlpha = false
   ): Promise<EncoderCanvasFrame[]> {
-    const isWebm = request.container === "webm-alpha";
+    const isWebm = request.container === "webm-alpha" || preserveAlpha;
     const cropX = request.cropX ?? 0.5;
     const cropY = request.cropY ?? 0.5;
 
@@ -861,7 +998,9 @@ export class WebMediaEngine implements MediaEngine {
       let timings: Array<{ frameIndex: number; delayMs: number }> = [];
 
       try {
-        const gifFrames = prepareAnimatedGifFrames(request);
+        const gifFrames = prepareAnimatedGifFrames(
+          isWebm ? { ...request, container: "webm-alpha" } : request
+        );
         decodedCanvases = gifFrames.map((f) => drawFrameOnCanvas(f.rgba, f.width, true));
         timings = gifFrames.map((f, frameIndex) => ({ frameIndex, delayMs: f.delayMs }));
       } catch (error) {
@@ -929,7 +1068,7 @@ export class WebMediaEngine implements MediaEngine {
       crop_x: cropX,
       crop_y: cropY
     });
-    const canvas = drawFrameOnCanvas(staticFrame.data, outputSize);
+    const canvas = drawFrameOnCanvas(staticFrame.data, staticFrame.width);
     const fps = 10;
     const stepUs = 100_000;
     const totalUs = durationMs * 1000;

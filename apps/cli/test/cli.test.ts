@@ -162,7 +162,8 @@ describe("apps/cli headless commands (no FFmpeg required)", () => {
       output_px: "512x512"
     });
     expect(mp4Data.output_path).toBe(path.join(outDir, "cat-meme-10s.mp4"));
-    expect(mp4Data.note).toContain("not a WhatsApp sticker");
+    expect(mp4Data.note).toContain("does not add a sticker");
+    expect(mp4Data.note).toContain("iPhone");
     expect(sniffVideoContainer(new Uint8Array(await readFile(mp4Data.output_path)))).toBe("mp4");
 
     // Second run auto-suffixes without overwriting

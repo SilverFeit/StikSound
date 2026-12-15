@@ -52,14 +52,22 @@ import {
 import { createGuardedFetch } from "./guarded-fetch";
 import { findLoudestWindow, leadingSilenceMs, peakLevel } from "./loudness";
 
-export const ENABLED_PROFILES = ["video-mp4", "video-webm-alpha", "sound-bundle", "standard-webp"] as const;
+export const ENABLED_PROFILES = [
+  "video-mp4",
+  "video-webm-alpha",
+  "whatsapp-status-mp4",
+  "sound-bundle",
+  "standard-webp"
+] as const;
 export type EnabledProfile = (typeof ENABLED_PROFILES)[number];
 
 export const PROFILE_NOTES: Record<EnabledProfile, string> = {
   "video-mp4":
-    "This MP4 is a video, not a WhatsApp sticker: sending or pasting it in a chat sends a video and does not add it to the sticker tray. Only some Android WhatsApp Beta accounts can pick it from the gallery under Create sticker; WhatsApp decides duration and audio.",
+    "This MP4 is a video. Sending it in a chat sends a normal video and does not add a sticker. On an Android phone or iPhone whose account already has the feature, save it to the gallery, then in WhatsApp use Stickers → Create → pick the video → keep the original sound. It does not work on WhatsApp Desktop or WhatsApp Web. If the sound button is missing, the account does not have the feature yet.",
   "video-webm-alpha":
     "This WebM keeps transparency and is a video, not a WhatsApp sticker. WhatsApp does not add it to the sticker tray.",
+  "whatsapp-status-mp4":
+    "This vertical 9:16 MP4 is ready to post as a WhatsApp Status update (Android, iOS, and Web/Desktop) with a 5s default photo-like delay.",
   "sound-bundle":
     "The ZIP holds sticker.webp and sound.ogg as two separate files plus manifest.json. WhatsApp treats the WebP as a normal static sticker without sound.",
   "standard-webp": "A static 512 px WebP sticker without audio."
@@ -315,6 +323,10 @@ async function buildExportResult(
   const trim = state.manifest.associations[0];
   const usesAudio = artifact.profile !== "standard-webp";
   const side = computeSquareCrop(sticker.width, sticker.height).outputSize;
+  const outputPx =
+    artifact.profile === "whatsapp-status-mp4" && state.manifest.status
+      ? `${state.manifest.status.width}x${state.manifest.status.height}`
+      : `${side}x${side}`;
 
   const payload: Record<string, unknown> = {
     output_path: outputPath,
@@ -322,7 +334,7 @@ async function buildExportResult(
     mime_type: artifact.mimeType,
     size_bytes: artifact.bytes.byteLength,
     ...(artifact.durationMs !== undefined ? { duration_ms: artifact.durationMs } : {}),
-    output_px: `${side}x${side}`,
+    output_px: outputPx,
     sticker: {
       source_name: sticker.source_name,
       format: sticker.format,
@@ -521,6 +533,11 @@ export interface CreateSoundStickerOptions {
   cropY?: number;
   backgroundColor?: string;
   profile?: EnabledProfile;
+  statusBackgroundPath?: string;
+  statusX?: number;
+  statusY?: number;
+  statusScale?: number;
+  statusRotation?: number;
   name?: string;
   outputPath?: string;
   outputDir?: string;
@@ -547,7 +564,12 @@ export async function createSoundSticker(
   if (!isEnabledProfile(profile)) {
     throw new CliInputError(`Unsupported profile "${profile}". Choose one of: ${ENABLED_PROFILES.join(", ")}.`);
   }
-  const maxMs = durationPresetMs(options.maxDurationS);
+  const effectiveDurationPreset =
+    options.maxDurationS ?? (profile === "whatsapp-status-mp4" ? 5 : undefined);
+  const maxMs = durationPresetMs(effectiveDurationPreset);
+  if (profile === "whatsapp-status-mp4" && !options.statusBackgroundPath?.trim()) {
+    throw new CliInputError("Profile whatsapp-status-mp4 requires --status-bg / status_background_path.");
+  }
 
   const hasImage = Boolean(options.imagePath?.trim());
   const hasText = options.text !== undefined;
@@ -612,6 +634,30 @@ export async function createSoundSticker(
   const projectName = options.name?.trim() || defaultProjectName;
   let state = createProject(projectName, profile);
   state = await controller.importSticker(state, stickerBytes, stickerFileName, maxMs);
+
+  if (options.statusBackgroundPath?.trim()) {
+    const bgFile = await readInputFile(
+      options.statusBackgroundPath,
+      LIMITS.MAX_IMAGE_BYTES,
+      "status_background_path",
+      pathOptions
+    );
+    state = await controller.importStatusBackgroundPhoto(state, bgFile.bytes, bgFile.name);
+  }
+  if (
+    state.manifest.status &&
+    (options.statusX !== undefined ||
+      options.statusY !== undefined ||
+      options.statusScale !== undefined ||
+      options.statusRotation !== undefined)
+  ) {
+    state = controller.updateStatusPlacement(state, {
+      ...(options.statusX !== undefined ? { x: options.statusX } : {}),
+      ...(options.statusY !== undefined ? { y: options.statusY } : {}),
+      ...(options.statusScale !== undefined ? { scale: options.statusScale } : {}),
+      ...(options.statusRotation !== undefined ? { rotation_deg: options.statusRotation } : {})
+    });
+  }
 
   if (options.audioPath) {
     const audio = await readInputFile(options.audioPath, LIMITS.MAX_AUDIO_BYTES, "audio_path", pathOptions);
@@ -685,6 +731,11 @@ export async function createSoundSticker(
 export interface ExportSavedProjectOptions {
   projectPath: string;
   profile?: EnabledProfile;
+  statusBackgroundPath?: string;
+  statusX?: number;
+  statusY?: number;
+  statusScale?: number;
+  statusRotation?: number;
   maxDurationS?: 5 | 10;
   startMs?: number;
   endMs?: number;
@@ -721,7 +772,33 @@ export async function exportSavedProject(
       `The project's profile ${profile} is disabled; pass one of: ${ENABLED_PROFILES.join(", ")}.`
     );
   }
-  const maxMs = durationPresetMs(options.maxDurationS);
+  const effectiveDurationPreset =
+    options.maxDurationS ?? (profile === "whatsapp-status-mp4" ? 5 : undefined);
+  const maxMs = durationPresetMs(effectiveDurationPreset);
+
+  if (options.statusBackgroundPath?.trim()) {
+    const bgFile = await readInputFile(
+      options.statusBackgroundPath,
+      LIMITS.MAX_IMAGE_BYTES,
+      "status_background_path",
+      pathOptions
+    );
+    state = await controller.importStatusBackgroundPhoto(state, bgFile.bytes, bgFile.name);
+  }
+  if (
+    state.manifest.status &&
+    (options.statusX !== undefined ||
+      options.statusY !== undefined ||
+      options.statusScale !== undefined ||
+      options.statusRotation !== undefined)
+  ) {
+    state = controller.updateStatusPlacement(state, {
+      ...(options.statusX !== undefined ? { x: options.statusX } : {}),
+      ...(options.statusY !== undefined ? { y: options.statusY } : {}),
+      ...(options.statusScale !== undefined ? { scale: options.statusScale } : {}),
+      ...(options.statusRotation !== undefined ? { rotation_deg: options.statusRotation } : {})
+    });
+  }
 
   if (options.name?.trim()) {
     state = controller.renameProject(state, options.name);
@@ -849,6 +926,7 @@ export async function runDoctor(context: ServiceContext): Promise<DoctorReport> 
   const profiles: Record<EnabledProfile, boolean> = {
     "video-mp4": baseTools && ffmpegReport.h264_encoder !== null && ffmpegReport.aac_encoder,
     "video-webm-alpha": baseTools && ffmpegReport.vp9_encoder && ffmpegReport.opus_encoder !== null,
+    "whatsapp-status-mp4": baseTools && ffmpegReport.h264_encoder !== null && ffmpegReport.aac_encoder,
     "sound-bundle": baseTools && webpReport.available && ffmpegReport.opus_encoder !== null,
     "standard-webp": baseTools && webpReport.available
   };

@@ -117,7 +117,7 @@ const webLabels: Record<LocaleCode, Partial<UiLabels>> = {
     downloadChooseFormat: "Elige qué guardar:",
     downloadFmtMp4: "Video MP4 (5s / 10s)",
     exportSuccessVideo:
-      "Listo (Archivos → Descargas). A día de hoy, subir el MP4 como sticker con sonido solo funciona directamente en Android con WhatsApp Beta (no en PC, Web ni iPhone).",
+      "Listo (Archivos → Descargas). Este MP4 es un video: enviarlo en un chat no crea un sticker. En Android o iPhone, si la cuenta ya tiene la función, guárdalo en la galería y usa Stickers → Crear → elegir el video → conservar el sonido original. No funciona en WhatsApp Desktop ni en WhatsApp Web.",
     aboutRights:
       "Versión web. Todo se procesa en tu teléfono; nada se sube a internet. Para usar un sonido de MyInstants, descárgalo primero desde Safari y luego elígelo con el botón de audio. El video dura como máximo 5 o 10 segundos, según el botón de la barra (por defecto, 10).",
     ...(isTouch
@@ -138,7 +138,7 @@ const webLabels: Record<LocaleCode, Partial<UiLabels>> = {
     downloadChooseFormat: "Choose what to save:",
     downloadFmtMp4: "MP4 video (5s / 10s)",
     exportSuccessVideo:
-      "Done (Files → Downloads). As of today, uploading the MP4 as a sound sticker only works directly on Android with WhatsApp Beta (not on PC, Web, or iPhone).",
+      "Done (Files → Downloads). This MP4 is a video: sending it in a chat does not add a sticker. On Android or iPhone, if the account already has the feature, save it to the gallery and use Stickers → Create → pick the video → keep the original sound. It does not work on WhatsApp Desktop or WhatsApp Web.",
     aboutRights:
       "Web version. Everything runs on your phone; nothing is uploaded. To use a MyInstants sound, download it in Safari first, then pick it with the sound button. The video is at most 5 or 10 seconds, chosen with the bar button (10 by default).",
     ...(isTouch
@@ -159,7 +159,7 @@ const webLabels: Record<LocaleCode, Partial<UiLabels>> = {
     downloadChooseFormat: "Escolha o que salvar:",
     downloadFmtMp4: "Vídeo MP4 (5s / 10s)",
     exportSuccessVideo:
-      "Pronto (Arquivos → Downloads). Hoje, enviar o MP4 como figurinha com som só funciona diretamente no Android com WhatsApp Beta (não no PC, Web nem iPhone).",
+      "Pronto (Arquivos → Downloads). Este MP4 é um vídeo: enviá-lo no chat não cria uma figurinha. No Android ou iPhone, se a conta já tiver o recurso, salve-o na galeria e use Figurinhas → Criar → escolher o vídeo → manter o som original. Não funciona no WhatsApp Desktop nem no WhatsApp Web.",
     aboutRights:
       "Versão web. Tudo é processado no seu aparelho; nada é enviado à internet. Para usar um som do MyInstants, baixe o arquivo primeiro e escolha-o pelo botão de áudio. O vídeo dura no máximo 5 ou 10 segundos (10 por padrão).",
     ...(isTouch

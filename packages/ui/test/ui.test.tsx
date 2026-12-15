@@ -273,7 +273,7 @@ describe("StikSoundMinimalApp UI", () => {
     fireEvent.click(mp4Choice);
     await waitFor(() => {
       expect(saved).toHaveLength(1);
-      expect(screen.getByTestId("status-banner").textContent ?? "").toMatch(/no lo importa como sticker/i);
+      expect(screen.getByTestId("status-banner").textContent ?? "").toMatch(/no crea un sticker/i);
     });
     expect(screen.getByTestId("status-banner").textContent ?? "").not.toMatch(/sticker con audio/i);
     expect(saved[0]!.fileName).toMatch(/-5s\.mp4$/);
@@ -335,7 +335,7 @@ describe("StikSoundMinimalApp UI", () => {
     expect(aboutModal.textContent).toContain("symphonia");
   });
 
-  it("shows clear animated-webp-unsupported error on animated GIF and WhatsApp Android Beta notice in download picker (Issues #12 & #13)", async () => {
+  it("shows clear animated-webp-unsupported error on animated GIF and WhatsApp gallery notice in download picker (Issues #12 & #13)", async () => {
     render(
       <StikSoundMinimalApp
         engine={createTestEngine(512, 512, true)}
@@ -354,11 +354,12 @@ describe("StikSoundMinimalApp UI", () => {
     fireEvent.change(stickerInput, { target: { files: [gifFile] } });
     await waitFor(() => expect(screen.getByTestId("sticker-loaded-badge")).toBeTruthy());
 
-    // Open download picker -> shows WhatsApp Android Beta compatibility note (Issue #13)
+    // Open download picker -> shows the gallery create path, including iPhone (Issue #13)
     fireEvent.click(screen.getByTestId("download-btn"));
     const note = screen.getByTestId("download-whatsapp-note");
-    expect(note.textContent ?? "").toMatch(/Android con WhatsApp Beta/i);
-    expect(note.textContent ?? "").toMatch(/PC/i);
+    expect(note.textContent ?? "").toMatch(/iPhone/i);
+    expect(note.textContent ?? "").toMatch(/no crea un sticker/i);
+    expect(note.textContent ?? "").toMatch(/WhatsApp Desktop/i);
 
     // Click Static WebP on an animated GIF -> explains animated sticker cannot be static WebP (Issue #12)
     fireEvent.click(screen.getByTestId("download-fmt-standard-webp"));

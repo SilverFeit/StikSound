@@ -99,7 +99,12 @@ Trim & framing:
   --matte, --bg <color>        Background fill (#RRGGBB, or "transparent" with --text)
 
 Output:
-  -p, --profile <profile>      video-mp4 (default), video-webm-alpha, sound-bundle, standard-webp
+  -p, --profile <profile>      video-mp4 (default), video-webm-alpha, whatsapp-status-mp4, sound-bundle, standard-webp
+  --status-bg <path>           Background photo for whatsapp-status-mp4 (9:16 vertical Status)
+  --status-x <0..1>            Sticker horizontal center on Status canvas (default: 0.5)
+  --status-y <0..1>            Sticker vertical center on Status canvas (default: 0.5)
+  --status-scale <0.15..0.95>  Sticker width ratio on Status canvas (default: 0.55)
+  --status-rotation <-180..180> Sticker rotation in degrees (default: 0)
   -n, --name <name>            Project name (derives output filename)
   -o, --output <path>          Output file path or directory (never overwrites without --force)
   --output-dir <dir>           Output folder (default: ~/Downloads/StikSound; auto-suffixes)
@@ -130,7 +135,12 @@ Options:
   stiksound export <project.stiksound.zip> [options]
 
 Options:
-  -p, --profile <profile>      video-mp4, video-webm-alpha, sound-bundle, standard-webp
+  -p, --profile <profile>      video-mp4, video-webm-alpha, whatsapp-status-mp4, sound-bundle, standard-webp
+  --status-bg <path>           Background photo for whatsapp-status-mp4 (9:16 vertical Status)
+  --status-x <0..1>            Sticker horizontal center on Status canvas
+  --status-y <0..1>            Sticker vertical center on Status canvas
+  --status-scale <0.15..0.95>  Sticker width ratio on Status canvas
+  --status-rotation <-180..180> Sticker rotation in degrees
   -d, --max-duration <5|10>    Maximum duration preset in seconds (default: 10)
   --start <time>               Override audio start (ms, seconds or mm:ss)
   --end <time>                 Override audio end (ms, seconds or mm:ss)
@@ -193,13 +203,17 @@ Options:
   --json                       Print structured JSON to stdout`
 };
 
-function parseUnitInterval(raw: string | undefined, label: string): number | undefined {
+function parseNumberRange(raw: string | undefined, label: string, min: number, max: number): number | undefined {
   if (raw === undefined) return undefined;
   const n = Number(raw);
-  if (!Number.isFinite(n) || n < 0 || n > 1) {
-    throw new CliInputError(`${label} must be a number between 0 and 1 (got "${raw}").`);
+  if (!Number.isFinite(n) || n < min || n > max) {
+    throw new CliInputError(`${label} must be a number between ${min} and ${max} (got "${raw}").`);
   }
   return n;
+}
+
+function parseUnitInterval(raw: string | undefined, label: string): number | undefined {
+  return parseNumberRange(raw, label, 0, 1);
 }
 
 function parseMaxDuration(raw: string | undefined): 5 | 10 | undefined {
@@ -512,6 +526,11 @@ export async function runCli(argv: readonly string[], options: RunCliOptions = {
           matte: { type: "string" },
           bg: { type: "string" },
           profile: { type: "string", short: "p" },
+          "status-bg": { type: "string" },
+          "status-x": { type: "string" },
+          "status-y": { type: "string" },
+          "status-scale": { type: "string" },
+          "status-rotation": { type: "string" },
           name: { type: "string", short: "n" },
           output: { type: "string", short: "o" },
           "output-dir": { type: "string" },
@@ -549,6 +568,11 @@ export async function runCli(argv: readonly string[], options: RunCliOptions = {
         cropY: parseUnitInterval(values["crop-y"], "--crop-y"),
         backgroundColor: values.matte ?? values.bg,
         profile: parseProfile(values.profile),
+        statusBackgroundPath: values["status-bg"],
+        statusX: parseUnitInterval(values["status-x"], "--status-x"),
+        statusY: parseUnitInterval(values["status-y"], "--status-y"),
+        statusScale: parseNumberRange(values["status-scale"], "--status-scale", 0.15, 0.95),
+        statusRotation: parseNumberRange(values["status-rotation"], "--status-rotation", -180, 180),
         name: values.name,
         outputPath: values.output,
         outputDir: values["output-dir"],
@@ -568,6 +592,11 @@ export async function runCli(argv: readonly string[], options: RunCliOptions = {
         allowPositionals: true,
         options: {
           profile: { type: "string", short: "p" },
+          "status-bg": { type: "string" },
+          "status-x": { type: "string" },
+          "status-y": { type: "string" },
+          "status-scale": { type: "string" },
+          "status-rotation": { type: "string" },
           "max-duration": { type: "string", short: "d" },
           start: { type: "string" },
           end: { type: "string" },
@@ -597,6 +626,11 @@ export async function runCli(argv: readonly string[], options: RunCliOptions = {
       const result = await exportSavedProject(context, {
         projectPath,
         profile: parseProfile(values.profile),
+        statusBackgroundPath: values["status-bg"],
+        statusX: parseUnitInterval(values["status-x"], "--status-x"),
+        statusY: parseUnitInterval(values["status-y"], "--status-y"),
+        statusScale: parseNumberRange(values["status-scale"], "--status-scale", 0.15, 0.95),
+        statusRotation: parseNumberRange(values["status-rotation"], "--status-rotation", -180, 180),
         maxDurationS: parseMaxDuration(values["max-duration"]),
         startMs: values.start !== undefined ? parseTimeToMs(values.start, "--start") : undefined,
         endMs: values.end !== undefined ? parseTimeToMs(values.end, "--end") : undefined,

@@ -713,39 +713,39 @@ export const ERROR_CATALOG: Record<StikSoundErrorCode, Record<LocaleCode, Locali
   "export-unsupported": {
     es: {
       title: "La exportación nativa directa a WhatsApp aún no está disponible.",
-      action: "El MP4 es un video, no un sticker: pegarlo o compartirlo en el chat lo envía como video. Solo en algunas cuentas de la beta de Android, no documentada de forma oficial, se puede probar Crear sticker eligiendo el video en la galería; la duración y el audio los decide WhatsApp."
+      action: "Este MP4 es un video. Enviarlo en un chat manda un video normal y no crea un sticker. En un Android o iPhone cuya cuenta ya tenga la función, guárdalo en la galería y usa Stickers → Crear → elegir el video → conservar el sonido original. No funciona en WhatsApp Desktop ni en WhatsApp Web. Si no aparece el botón de sonido, esa cuenta todavía no tiene la función."
     },
     en: {
       title: "Direct native WhatsApp sticker export is not supported yet.",
-      action: "The MP4 is a video, not a sticker: pasting or sharing it in the chat sends it as a video. Only on some Android beta accounts, which are not officially documented, can you try Create sticker and pick the video from the gallery; WhatsApp decides the duration and audio."
+      action: "This MP4 is a video. Sending it in a chat sends a normal video and does not add a sticker. On an Android phone or iPhone whose account already has the feature, save it to the gallery, then use Stickers → Create → pick the video → keep the original sound. It does not work on WhatsApp Desktop or WhatsApp Web. If the sound button is missing, the account does not have the feature yet."
     },
     pt: {
       title: "A exportação nativa direta para o WhatsApp ainda não está disponível.",
-      action: "O MP4 é um vídeo, não um sticker: colar ou compartilhar no chat envia como vídeo. Apenas em algumas contas beta do Android (não documentadas oficialmente) é possível testar Criar figurinha escolhendo o vídeo na galeria; a duração e o áudio são decididos pelo WhatsApp."
+      action: "Este MP4 é um vídeo. Enviá-lo no chat manda um vídeo normal e não cria uma figurinha. Em um Android ou iPhone cuja conta já tenha o recurso, salve-o na galeria e use Figurinhas → Criar → escolher o vídeo → manter o som original. Não funciona no WhatsApp Desktop nem no WhatsApp Web. Se o botão de som não aparecer, essa conta ainda não tem o recurso."
     },
     fr: {
       title: "L'export natif direct vers WhatsApp n'est pas encore disponible.",
-      action: "Le MP4 est une vidéo, pas un sticker : le coller ou le partager dans le chat l'envoie comme vidéo. Seuls certains comptes bêta Android non documentés permettent d'essayer Créer un sticker depuis la galerie ; WhatsApp décide de la durée et de l'audio."
+      action: "Ce MP4 est une vidéo. L'envoyer dans une discussion envoie une vidéo normale et n'ajoute pas de sticker. Sur un Android ou un iPhone dont le compte a déjà la fonction, enregistrez-le dans la galerie, puis utilisez Stickers → Créer → choisir la vidéo → conserver le son d'origine. Cela ne fonctionne pas sur WhatsApp Desktop ni sur WhatsApp Web. Si le bouton de son n'apparaît pas, le compte n'a pas encore la fonction."
     },
     de: {
       title: "Der direkte native WhatsApp-Sticker-Export wird noch nicht unterstützt.",
-      action: "Die MP4-Datei ist ein Video, kein Sticker: Beim Einfügen oder Teilen wird sie als Video gesendet. Nur auf einigen inoffiziellen Android-Beta-Konten lässt sich Sticker erstellen aus der Galerie testen; Dauer und Ton bestimmt WhatsApp."
+      action: "Diese MP4 ist ein Video. Sie im Chat zu senden schickt ein normales Video und fügt keinen Sticker hinzu. Auf einem Android-Telefon oder iPhone, dessen Konto die Funktion schon hat, speichere sie in der Galerie und nutze Sticker → Erstellen → Video wählen → Originalton behalten. Auf WhatsApp Desktop und WhatsApp Web funktioniert das nicht. Fehlt die Ton-Schaltfläche, hat das Konto die Funktion noch nicht."
     },
     it: {
       title: "L'esportazione nativa diretta su WhatsApp non è ancora disponibile.",
-      action: "L'MP4 è un video, non uno sticker: incollarlo o condividerlo in chat lo invia come video. Solo su alcuni account beta Android non documentati è possibile provare Crea sticker dalla galleria; durata e audio sono decisi da WhatsApp."
+      action: "Questo MP4 è un video. Inviarlo in una chat manda un video normale e non aggiunge uno sticker. Su un Android o iPhone il cui account ha già la funzione, salvalo in galleria e usa Sticker → Crea → scegli il video → conserva l'audio originale. Non funziona su WhatsApp Desktop né su WhatsApp Web. Se manca il pulsante del suono, l'account non ha ancora la funzione."
     },
     ru: {
       title: "Прямой нативный экспорт стикеров в WhatsApp пока не поддерживается.",
-      action: "MP4 — это видео, а не стикер: при вставке или отправке в чат оно уходит как видео. Лишь на некоторых неофициальных бета-аккаунтах Android можно попробовать создать стикер из галереи; длительность и звук определяет WhatsApp."
+      action: "Этот MP4 — видео. Отправка в чат отправляет обычное видео и не добавляет стикер. На Android или iPhone, если у аккаунта уже есть функция, сохраните файл в галерею и выберите Стикеры → Создать → выбрать видео → оставить исходный звук. Это не работает в WhatsApp Desktop и WhatsApp Web. Если кнопки звука нет, у аккаунта функции ещё нет."
     },
     zh: {
       title: "暂不支持直接导出为 WhatsApp 原生有声贴纸。",
-      action: "导出的 MP4 是视频而非贴纸：粘贴或分享到聊天中会作为视频发送。仅部分未公开记录的 Android 测试版账号可尝试从相册创建贴纸，时长和音频均由 WhatsApp 决定。"
+      action: "此 MP4 是视频。在聊天中发送会作为普通视频，不会添加为贴纸。若 Android 手机或 iPhone 的账号已有该功能，请先保存到相册，然后使用贴纸 → 创建 → 选择视频 → 保留原始声音。WhatsApp 桌面版和 WhatsApp Web 不支持。若没有声音按钮，说明该账号尚未获得此功能。"
     },
     ar: {
       title: "التصدير الأصلي المباشر كملصق واتساب غير مدعوم بعد.",
-      action: "ملف MP4 هو فيديو وليس ملصقًا: لصقه أو مشاركته في الدردشة يرسله كفيديو. في بعض حسابات بيتا أندرويد غير الموثقة رسميًا فقط يمكنك تجربة إنشاء ملصق من المعرض، ويحدد واتساب المدة والصوت."
+      action: "ملف MP4 هذا فيديو. إرساله في الدردشة يرسل فيديو عاديًا ولا يضيف ملصقًا. على أندرويد أو آيفون إذا كان الحساب يملك الميزة بالفعل، احفظه في المعرض ثم استخدم الملصقات ← إنشاء ← اختيار الفيديو ← الإبقاء على الصوت الأصلي. لا يعمل على واتساب للكمبيوتر ولا واتساب ويب. إذا لم يظهر زر الصوت، فالحساب لم يحصل على الميزة بعد."
     }
   },
   "microphone-denied": {

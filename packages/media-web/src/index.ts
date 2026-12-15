@@ -6,5 +6,6 @@ export * from "./ogg-opus-muxer";
 export * from "./audio-recorder";
 export * from "./camera-recorder";
 export * from "./image-utils";
+export * from "./status-renderer";
 export * from "./web-media-engine";
 export * from "./video-utils";
