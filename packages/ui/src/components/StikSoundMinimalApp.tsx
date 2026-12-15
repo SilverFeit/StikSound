@@ -160,7 +160,7 @@ export const StikSoundMinimalApp: React.FC<StikSoundMinimalAppProps> = ({
   initialState,
   platform,
   labelOverrides,
-  appVersion = "2.0.1",
+  appVersion = "2.1.0",
   checkForUpdate
 }) => {
   const allowTransparent = platform?.transparentVideo !== false;
