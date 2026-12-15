@@ -230,5 +230,5 @@ describe.skipIf(!hasFfmpeg)("apps/cli Status Support real FFmpeg E2E", () => {
     expect(audioStream?.sampleRate).toBe(48000);
     expect(probed.durationMs).toBeGreaterThanOrEqual(4900);
     expect(probed.durationMs).toBeLessThanOrEqual(5150);
-  });
+  }, 60_000);
 });
