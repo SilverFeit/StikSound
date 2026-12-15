@@ -1652,3 +1652,185 @@ textarea {
 .stik-library-autosave-label input {
   accent-color: var(--accent);
 }
+
+/* Status 9:16 mode switch & composer */
+.stik-mode-switch {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  border-radius: 999px;
+  padding: 2px;
+  gap: 2px;
+}
+
+.stik-mode-btn {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  padding: 4px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.stik-mode-btn.active {
+  background: var(--accent);
+  color: #08180e;
+}
+
+.stik-status-stage-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.stik-status-canvas {
+  position: relative;
+  height: 100%;
+  max-height: 100%;
+  aspect-ratio: 9 / 16;
+  max-width: 100%;
+  min-height: 180px;
+  border-radius: 16px;
+  border: 1px dashed var(--border);
+  background: #0d1016;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.stik-status-canvas.has-bg {
+  border-style: solid;
+}
+
+.stik-status-canvas.empty {
+  cursor: pointer;
+}
+
+.stik-status-bg-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  pointer-events: none;
+}
+
+.stik-status-dropzone {
+  padding: 16px;
+}
+
+.stik-status-safe-top,
+.stik-status-safe-bottom {
+  position: absolute;
+  left: 0;
+  right: 0;
+  pointer-events: none;
+  display: flex;
+  justify-content: center;
+  font-size: 9px;
+  letter-spacing: 0.03em;
+  color: rgba(255, 255, 255, 0.55);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+}
+
+.stik-status-safe-top {
+  top: 0;
+  align-items: flex-end;
+  padding-bottom: 3px;
+  border-bottom: 1px dashed rgba(255, 255, 255, 0.25);
+  background: linear-gradient(to bottom, rgba(0, 0, 0, 0.35), transparent);
+}
+
+.stik-status-safe-bottom {
+  bottom: 0;
+  align-items: flex-start;
+  padding-top: 3px;
+  border-top: 1px dashed rgba(255, 255, 255, 0.25);
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.4), transparent);
+}
+
+.stik-status-overlay {
+  position: absolute;
+  aspect-ratio: 1 / 1;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  z-index: 2;
+}
+
+.stik-status-overlay.dragging {
+  cursor: grabbing;
+}
+
+.stik-status-overlay-media {
+  width: 100%;
+  height: 100%;
+  display: block;
+  border-radius: 10px;
+  pointer-events: none;
+}
+
+.stik-status-overlay-fallback {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  padding: 6px;
+  text-align: center;
+  border-radius: 10px;
+  background: rgba(27, 31, 39, 0.88);
+  border: 1px solid var(--border);
+}
+
+.stik-status-speaker {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+}
+
+.stik-status-add-sticker {
+  position: absolute;
+  z-index: 2;
+  background: rgba(17, 19, 24, 0.85);
+  border-color: var(--accent);
+}
+
+.stik-status-controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  width: 100%;
+  flex-shrink: 0;
+}
+
+.stik-status-scale-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.stik-status-scale-slider {
+  width: 84px;
+  accent-color: var(--accent);
+}
+
+.stik-ready-video-status {
+  width: auto;
+  height: min(320px, 50vh);
+  aspect-ratio: 9 / 16;
+}

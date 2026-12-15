@@ -2,8 +2,13 @@ import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
   StikSoundError,
+  computeContainRect,
+  computeCoverCrop,
+  computeStatusStickerRect,
   isVideoFormat,
   type PcmMono48k,
+  type RenderBackgroundInput,
+  type StatusOverlayPlacement,
   type VideoRenderRequest,
   type VideoRenderResult
 } from "@stiksound/core";
@@ -58,13 +63,13 @@ export function matteToFfmpegColor(raw: string): string {
   return `0x${trimmed.slice(1).toUpperCase()}`;
 }
 
-function h264Args(encoder: string, motion: StickerMotion): string[] {
+function h264Args(encoder: string, motion: StickerMotion, bitrate = "1500k"): string[] {
   if (encoder === "libx264") {
     const tune = motion === "still" ? ["-tune", "stillimage"] : [];
     return ["-c:v", "libx264", "-preset", "medium", "-crf", "20", "-profile:v", "high", ...tune];
   }
-  // Hardware and OpenH264 encoders have no CRF mode; a fixed bitrate is plenty for 512 px.
-  return ["-c:v", encoder, "-b:v", "1500k"];
+  // Hardware and OpenH264 encoders have no CRF mode; a fixed bitrate is plenty for 512 px / 720p.
+  return ["-c:v", encoder, "-b:v", bitrate];
 }
 
 /**
@@ -143,6 +148,133 @@ export function buildVideoArgs(input: VideoArgsInput): string[] {
   ];
 }
 
+export interface StatusVideoArgsInput {
+  motion: StickerMotion;
+  bgPath: string;
+  bgWidth: number;
+  bgHeight: number;
+  background: RenderBackgroundInput;
+  stickerPath: string;
+  audioPath: string | null;
+  outputPath: string;
+  sourceWidth: number;
+  sourceHeight: number;
+  cropX: number;
+  cropY: number;
+  clipOffsetMs: number;
+  durationMs: number;
+  canvasWidth: number;
+  canvasHeight: number;
+  placement: StatusOverlayPlacement;
+  videoEncoder: string;
+}
+
+/**
+ * Builds the FFmpeg filter chain for an extensible Status background input (`[0:v]` -> `[bg]`).
+ */
+export function buildStatusBackgroundFilter(
+  bg: RenderBackgroundInput,
+  width: number,
+  height: number,
+  fps: number,
+  inputIndex = 0
+): string {
+  switch (bg.kind) {
+    case "photo": {
+      const srcW = Math.max(1, Math.round(bg.width ?? width));
+      const srcH = Math.max(1, Math.round(bg.height ?? height));
+      const fit = bg.fit ?? "cover";
+      if (fit === "contain") {
+        const rect = computeContainRect(srcW, srcH, width, height);
+        return (
+          `[${inputIndex}:v]scale=${rect.dstW}:${rect.dstH}:flags=lanczos,` +
+          `pad=${width}:${height}:${rect.dstX}:${rect.dstY}:color=black,setsar=1,fps=${fps}[bg]`
+        );
+      }
+      const crop = computeCoverCrop(srcW, srcH, width, height, bg.cropX ?? 0.5, bg.cropY ?? 0.5);
+      return (
+        `[${inputIndex}:v]crop=${crop.srcW}:${crop.srcH}:${crop.srcX}:${crop.srcY},` +
+        `scale=${width}:${height}:flags=lanczos,setsar=1,fps=${fps}[bg]`
+      );
+    }
+    default: {
+      const unknownKind = (bg as { kind?: unknown }).kind;
+      throw new StikSoundError("encode-failed", `Unsupported status background kind: ${String(unknownKind)}`);
+    }
+  }
+}
+
+/**
+ * Builds FFmpeg arguments to composite a sound sticker onto a vertical 9:16 Status MP4.
+ */
+export function buildStatusVideoArgs(input: StatusVideoArgsInput): string[] {
+  const fps = input.motion === "still" ? STILL_FPS : MOTION_FPS;
+  const seconds = (input.durationMs / 1000).toFixed(3);
+  const { filter: cropFilter } = squareCropFilter(
+    input.sourceWidth,
+    input.sourceHeight,
+    input.cropX,
+    input.cropY
+  );
+  const rect = computeStatusStickerRect(input.canvasWidth, input.canvasHeight, input.placement);
+  const bgChain = buildStatusBackgroundFilter(
+    { ...input.background, width: input.bgWidth, height: input.bgHeight },
+    input.canvasWidth,
+    input.canvasHeight,
+    fps,
+    0
+  );
+
+  const stickerChain: string[] = [];
+  if (input.motion === "clip" && input.clipOffsetMs > 0) {
+    stickerChain.push(`trim=start=${(input.clipOffsetMs / 1000).toFixed(3)}`, "setpts=PTS-STARTPTS");
+  }
+  if (input.motion !== "still") {
+    stickerChain.push(`fps=${fps}`);
+  }
+  stickerChain.push(cropFilter, `scale=${rect.size}:${rect.size}:flags=lanczos`, "format=rgba");
+  if (rect.rotationDeg !== 0) {
+    const rad = ((rect.rotationDeg * Math.PI) / 180).toFixed(6);
+    stickerChain.push(`rotate=${rad}:c=none:ow=rotw(${rad}):oh=roth(${rad})`);
+  }
+
+  const overlayExpr =
+    rect.rotationDeg !== 0
+      ? `x=${rect.centerX}-overlay_w/2:y=${rect.centerY}-overlay_h/2`
+      : `x=${rect.x}:y=${rect.y}`;
+  const filterComplex =
+    `${bgChain};` +
+    `[1:v]${stickerChain.join(",")}[fg];` +
+    `[bg][fg]overlay=${overlayExpr}:format=auto,format=yuv420p[v]`;
+
+  const bgInput = ["-loop", "1", "-framerate", String(fps), "-noautorotate", "-i", input.bgPath];
+  const stickerInput =
+    input.motion === "still"
+      ? ["-loop", "1", "-framerate", String(fps), "-noautorotate", "-i", input.stickerPath]
+      : ["-stream_loop", "-1", "-i", input.stickerPath];
+  const audioInput = input.audioPath ? ["-i", input.audioPath] : [];
+  const audioMap = input.audioPath ? ["-map", "2:a:0"] : ["-an"];
+  const audioCodecArgs = input.audioPath
+    ? ["-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-ac", "1"]
+    : [];
+
+  return [
+    "-v", "error", "-y",
+    ...bgInput,
+    ...stickerInput,
+    ...audioInput,
+    "-filter_complex", filterComplex,
+    "-map", "[v]", ...audioMap,
+    "-r", String(fps),
+    ...h264Args(input.videoEncoder, input.motion, "2500k"),
+    "-pix_fmt", "yuv420p",
+    ...audioCodecArgs,
+    "-movflags", "+faststart",
+    "-t", seconds,
+    input.outputPath
+  ];
+}
+
 /** Length of the picture track of a rendered file, falling back to the container duration. */
 async function measureDurationMs(binaries: FfmpegBinaries, filePath: string): Promise<number> {
   const probed = await probeFile(binaries, filePath);
@@ -202,22 +334,54 @@ export async function renderStickerVideo(
       size = await probeVideoClip(binaries, stickerPath);
     }
 
-    const args = buildVideoArgs({
-      motion,
-      stickerPath,
-      audioPath,
-      outputPath,
-      sourceWidth: size.width,
-      sourceHeight: size.height,
-      cropX: request.cropX ?? 0.5,
-      cropY: request.cropY ?? 0.5,
-      clipOffsetMs: isClip ? Math.max(0, Math.round(request.videoOffsetMs ?? 0)) : 0,
-      durationMs,
-      matteColor: request.matteColor,
-      container: request.container,
-      videoEncoder,
-      audioEncoder
-    });
+    let args: string[];
+    if (request.status && isMp4) {
+      const bg = request.status.background;
+      if (bg.kind !== "photo") {
+        throw new StikSoundError("encode-failed", `Unsupported status background kind: ${String((bg as { kind?: unknown }).kind)}`);
+      }
+      const bgPath = path.join(dir, `bg.${bg.format}`);
+      await writeFile(bgPath, bg.bytes);
+      const bgDims =
+        bg.width && bg.height ? { width: bg.width, height: bg.height } : sniffImageHeader(bg.bytes);
+      args = buildStatusVideoArgs({
+        motion,
+        bgPath,
+        bgWidth: bgDims.width,
+        bgHeight: bgDims.height,
+        background: bg,
+        stickerPath,
+        audioPath,
+        outputPath,
+        sourceWidth: size.width,
+        sourceHeight: size.height,
+        cropX: request.cropX ?? 0.5,
+        cropY: request.cropY ?? 0.5,
+        clipOffsetMs: isClip ? Math.max(0, Math.round(request.videoOffsetMs ?? 0)) : 0,
+        durationMs,
+        canvasWidth: request.status.width,
+        canvasHeight: request.status.height,
+        placement: request.status.placement,
+        videoEncoder
+      });
+    } else {
+      args = buildVideoArgs({
+        motion,
+        stickerPath,
+        audioPath,
+        outputPath,
+        sourceWidth: size.width,
+        sourceHeight: size.height,
+        cropX: request.cropX ?? 0.5,
+        cropY: request.cropY ?? 0.5,
+        clipOffsetMs: isClip ? Math.max(0, Math.round(request.videoOffsetMs ?? 0)) : 0,
+        durationMs,
+        matteColor: request.matteColor,
+        container: request.container,
+        videoEncoder,
+        audioEncoder
+      });
+    }
 
     try {
       await runBinary(binaries.ffmpeg, args, { timeoutMs: 180_000 });

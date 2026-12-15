@@ -2,6 +2,7 @@ import { clampVolume, defaultTrimForDuration, validateAudioTrim } from "../domai
 import { StikSoundError } from "../domain/errors";
 import { LIMITS } from "../domain/limits";
 import { assertSafeZipEntryPath, sanitizeExportName, validateProjectManifest } from "../domain/schema-validator";
+import { clampStatusPlacement, DEFAULT_STATUS_PLACEMENT } from "../domain/status-layout";
 import {
   EXPORT_PROFILES,
   isVideoFormat,
@@ -10,11 +11,16 @@ import {
   type AudioMode,
   type AudioSource,
   type ExportProfileId,
+  type ImageFormat,
   type MediaEngine,
   type PeakBuckets,
   type ProjectManifest,
   type SocialSourceProvenance,
   type SoundProvider,
+  type StatusBackgroundFit,
+  type StatusComposition,
+  type StatusOverlayPlacement,
+  type StatusPhotoBackgroundAsset,
   type StickerAsset,
   type StickerEdit,
   type ZipEntryInput
@@ -34,7 +40,7 @@ export interface ExportArtifact {
   durationMs?: number;
 }
 
-function generateAssetId(prefix: "stk" | "aud" | "asc" | "prj"): string {
+function generateAssetId(prefix: "stk" | "aud" | "asc" | "prj" | "bg"): string {
   const bytes = new Uint8Array(6);
   if (typeof globalThis.crypto !== "undefined" && globalThis.crypto.getRandomValues) {
     globalThis.crypto.getRandomValues(bytes);
@@ -293,6 +299,13 @@ export class ProjectController {
 
     const nextAssets = new Map<string, Uint8Array>();
     nextAssets.set(file, new Uint8Array(animatedWebpBytes));
+    if (state.manifest.status?.background.kind === "photo") {
+      const bgFile = state.manifest.status.background.asset.file;
+      const bgBytes = state.assets.get(bgFile);
+      if (bgBytes) {
+        nextAssets.set(bgFile, new Uint8Array(bgBytes));
+      }
+    }
 
     const baseState: ProjectWorkspaceState = {
       manifest: {
@@ -613,6 +626,156 @@ export class ProjectController {
     };
   }
 
+  public async importStatusBackgroundPhoto(
+    state: ProjectWorkspaceState,
+    bytes: Uint8Array,
+    sourceName: string
+  ): Promise<ProjectWorkspaceState> {
+    if (bytes.byteLength === 0) {
+      throw new StikSoundError("unsupported-image", "Empty image payload.");
+    }
+    if (bytes.byteLength > LIMITS.MAX_IMAGE_BYTES) {
+      throw new StikSoundError("file-too-large", "Image exceeds 20 MB limit.");
+    }
+
+    const probe = await this.engine.probeImage(bytes);
+    if (isVideoFormat(probe.format)) {
+      throw new StikSoundError("unsupported-image", "Status background photo must be an image (PNG, JPG, WebP, or GIF).");
+    }
+    if (
+      probe.width <= 0 ||
+      probe.height <= 0 ||
+      probe.width > LIMITS.MAX_IMAGE_DIMENSION ||
+      probe.height > LIMITS.MAX_IMAGE_DIMENSION ||
+      probe.width * probe.height > LIMITS.MAX_IMAGE_PIXELS
+    ) {
+      throw new StikSoundError("file-too-large", "Image exceeds dimension or 40 MP limit.");
+    }
+
+    const id = generateAssetId("bg");
+    const file = `assets/${id}.${probe.format}`;
+    const prevStatus = state.manifest.status;
+    const prevAsset = prevStatus?.background.kind === "photo" ? prevStatus.background.asset : undefined;
+
+    const nextAssets = new Map(state.assets);
+    if (prevAsset) {
+      nextAssets.delete(prevAsset.file);
+    }
+    nextAssets.set(file, new Uint8Array(bytes));
+
+    const asset: StatusPhotoBackgroundAsset = {
+      id,
+      file,
+      source_name: sourceName.slice(0, 255) || `${id}.${probe.format}`,
+      format: probe.format as ImageFormat,
+      width: probe.width,
+      height: probe.height,
+      fit: prevAsset?.fit ?? "cover",
+      ...(prevAsset?.crop_x !== undefined ? { crop_x: prevAsset.crop_x } : {}),
+      ...(prevAsset?.crop_y !== undefined ? { crop_y: prevAsset.crop_y } : {})
+    };
+
+    const status: StatusComposition = {
+      width: prevStatus?.width ?? LIMITS.STATUS_WIDTH_PX,
+      height: prevStatus?.height ?? LIMITS.STATUS_HEIGHT_PX,
+      background: {
+        kind: "photo",
+        asset
+      },
+      placement: prevStatus?.placement ? clampStatusPlacement(prevStatus.placement) : { ...DEFAULT_STATUS_PLACEMENT },
+      duration_ms: prevStatus?.duration_ms ?? LIMITS.DEFAULT_STATUS_DURATION_MS
+    };
+
+    return {
+      ...state,
+      manifest: {
+        ...state.manifest,
+        project: { ...state.manifest.project, updated_at: nowUtcIso() },
+        status
+      },
+      assets: nextAssets
+    };
+  }
+
+  public clearStatusBackground(state: ProjectWorkspaceState): ProjectWorkspaceState {
+    const prevStatus = state.manifest.status;
+    if (!prevStatus) return state;
+
+    const nextAssets = new Map(state.assets);
+    if (prevStatus.background.kind === "photo") {
+      nextAssets.delete(prevStatus.background.asset.file);
+    }
+    const { status: _removed, ...restManifest } = state.manifest;
+    return {
+      ...state,
+      manifest: {
+        ...restManifest,
+        project: { ...state.manifest.project, updated_at: nowUtcIso() }
+      },
+      assets: nextAssets
+    };
+  }
+
+  public updateStatusPlacement(
+    state: ProjectWorkspaceState,
+    patch: Partial<StatusOverlayPlacement>
+  ): ProjectWorkspaceState {
+    const prevStatus = state.manifest.status;
+    if (!prevStatus) return state;
+
+    return {
+      ...state,
+      manifest: {
+        ...state.manifest,
+        project: { ...state.manifest.project, updated_at: nowUtcIso() },
+        status: {
+          ...prevStatus,
+          placement: clampStatusPlacement({
+            ...prevStatus.placement,
+            ...patch
+          })
+        }
+      }
+    };
+  }
+
+  public updateStatusBackgroundFit(
+    state: ProjectWorkspaceState,
+    patch: { fit?: StatusBackgroundFit; crop_x?: number; crop_y?: number }
+  ): ProjectWorkspaceState {
+    const prevStatus = state.manifest.status;
+    if (!prevStatus || prevStatus.background.kind !== "photo") return state;
+
+    const clampUnit = (v: number | undefined, fallback: number | undefined): number | undefined => {
+      if (v === undefined) return fallback;
+      if (!Number.isFinite(v)) return fallback;
+      return Number(Math.max(0, Math.min(1, v)).toFixed(3));
+    };
+
+    const asset = prevStatus.background.asset;
+    const nextAsset: StatusPhotoBackgroundAsset = {
+      ...asset,
+      fit: patch.fit ?? asset.fit,
+      ...(clampUnit(patch.crop_x, asset.crop_x) !== undefined ? { crop_x: clampUnit(patch.crop_x, asset.crop_x) } : {}),
+      ...(clampUnit(patch.crop_y, asset.crop_y) !== undefined ? { crop_y: clampUnit(patch.crop_y, asset.crop_y) } : {})
+    };
+
+    return {
+      ...state,
+      manifest: {
+        ...state.manifest,
+        project: { ...state.manifest.project, updated_at: nowUtcIso() },
+        status: {
+          ...prevStatus,
+          background: {
+            kind: "photo",
+            asset: nextAsset
+          }
+        }
+      }
+    };
+  }
+
   public associate(
     state: ProjectWorkspaceState,
     stickerId: string,
@@ -693,6 +856,12 @@ export class ProjectController {
       if (!data) throw new StikSoundError("package-invalid", `Missing audio bytes: ${audio.file}`);
       entries.push({ path: audio.file, bytes: data });
     }
+    if (state.manifest.status?.background.kind === "photo") {
+      const bgFile = state.manifest.status.background.asset.file;
+      const bgData = state.assets.get(bgFile);
+      if (!bgData) throw new StikSoundError("package-invalid", `Missing status background bytes: ${bgFile}`);
+      entries.push({ path: bgFile, bytes: bgData });
+    }
 
     return this.engine.zip(entries);
   }
@@ -738,6 +907,12 @@ export class ProjectController {
       const bytes = byPath.get(audio.file);
       if (!bytes) throw new StikSoundError("package-invalid", `Missing referenced audio: ${audio.file}`);
       assets.set(audio.file, bytes);
+    }
+    if (manifest.status?.background.kind === "photo") {
+      const bgFile = manifest.status.background.asset.file;
+      const bgBytes = byPath.get(bgFile);
+      if (!bgBytes) throw new StikSoundError("package-invalid", `Missing referenced status background: ${bgFile}`);
+      assets.set(bgFile, bgBytes);
     }
 
     let peaks: PeakBuckets | null = null;
@@ -846,11 +1021,11 @@ export class ProjectController {
     }
 
     // Profiles requiring audio + association (sound-bundle always requires audio;
-    // video-mp4 / video-webm-alpha also allow silent export when sticker.audio_mode === "none").
+    // video-mp4 / video-webm-alpha / whatsapp-status-mp4 also allow silent export when sticker.audio_mode === "none").
     const audio = state.manifest.audios[0];
     const assoc = state.manifest.associations[0];
     const allowSilentVideo =
-      (profileId === "video-mp4" || profileId === "video-webm-alpha") &&
+      (profileId === "video-mp4" || profileId === "video-webm-alpha" || profileId === "whatsapp-status-mp4") &&
       sticker.audio_mode === "none" &&
       (isVideoFormat(sticker.format) || sticker.animated);
 
@@ -862,7 +1037,41 @@ export class ProjectController {
       throw new StikSoundError("package-invalid", "Audio asset missing from workspace.");
     }
 
-    const maxAudioMs = this.resolveEffectiveMaxAudioMs(profile.maxAudioMs, maxAudioMsOverride);
+    const isStatusExport = profileId === "whatsapp-status-mp4";
+    const statusComp = state.manifest.status;
+    let statusRenderConfig: NonNullable<Parameters<MediaEngine["renderVideo"]>[0]["status"]> | undefined;
+    if (isStatusExport) {
+      if (!statusComp || statusComp.background.kind !== "photo") {
+        throw new StikSoundError("unsupported-image", "Choose a background photo before exporting a Status.");
+      }
+      const bgAsset = statusComp.background.asset;
+      const bgBytes = state.assets.get(bgAsset.file);
+      if (!bgBytes) {
+        throw new StikSoundError("package-invalid", "Status background photo asset missing from workspace.");
+      }
+      statusRenderConfig = {
+        width: statusComp.width,
+        height: statusComp.height,
+        background: {
+          kind: "photo",
+          bytes: bgBytes,
+          format: bgAsset.format,
+          width: bgAsset.width,
+          height: bgAsset.height,
+          fit: bgAsset.fit,
+          ...(bgAsset.crop_x !== undefined ? { cropX: bgAsset.crop_x } : {}),
+          ...(bgAsset.crop_y !== undefined ? { cropY: bgAsset.crop_y } : {})
+        },
+        placement: statusComp.placement
+      };
+    }
+
+    const statusTargetMs = statusComp?.duration_ms ?? LIMITS.DEFAULT_STATUS_DURATION_MS;
+    const maxAudioMs = isStatusExport
+      ? maxAudioMsOverride !== undefined
+        ? this.resolveEffectiveMaxAudioMs(profile.maxAudioMs, maxAudioMsOverride)
+        : statusTargetMs
+      : this.resolveEffectiveMaxAudioMs(profile.maxAudioMs, maxAudioMsOverride);
     const gifMinMs = this.resolveGifMinDurationMs(sticker, maxAudioMs);
 
     if (profileId === "sound-bundle") {
@@ -945,14 +1154,16 @@ export class ProjectController {
       endMs = Math.max(startMs + LIMITS.MIN_TRIM_DURATION_MS, Math.min(clipEnd, startMs + maxAudioMs));
     }
     const expectedTrimDurationMs = endMs - startMs;
-    const expectedDurationMs = Math.min(maxAudioMs, Math.max(expectedTrimDurationMs, gifMinMs));
+    const expectedDurationMs = isStatusExport
+      ? Math.min(maxAudioMs, Math.max(statusTargetMs, expectedTrimDurationMs, gifMinMs))
+      : Math.min(maxAudioMs, Math.max(expectedTrimDurationMs, gifMinMs));
 
     const videoOffsetMs =
       audio && assoc && audio.source.type === "video-track"
         ? assoc.start_ms
         : sticker.edit.video_start_ms ?? 0;
 
-    // video-mp4 or video-webm-alpha (primary 5s/10s video flow)
+    // video-mp4, whatsapp-status-mp4 or video-webm-alpha
     const videoResult = await this.engine.renderVideo({
       stickerBytes,
       stickerFormat: sticker.format,
@@ -970,17 +1181,20 @@ export class ProjectController {
       cropX: sticker.edit.crop_x ?? 0.5,
       cropY: sticker.edit.crop_y ?? 0.5,
       cropZoom: sticker.edit.crop_zoom ?? 1,
-      container: profileId === "video-webm-alpha" ? "webm-alpha" : "mp4"
+      container: profileId === "video-webm-alpha" ? "webm-alpha" : "mp4",
+      ...(statusRenderConfig ? { status: statusRenderConfig } : {})
     });
 
     if (Math.abs(videoResult.durationMs - expectedDurationMs) > LIMITS.DURATION_TOLERANCE_MS) {
       throw new StikSoundError("encode-failed", "Rendered video duration outside 50 ms tolerance.");
     }
 
-    const durationSuffix = `${Math.round(maxAudioMs / 1000)}s`;
+    const durationSuffix = `${Math.round((isStatusExport ? expectedDurationMs : maxAudioMs) / 1000)}s`;
     return {
       profile: profileId,
-      fileName: `${safeName}-${durationSuffix}.${videoResult.extension}`,
+      fileName: isStatusExport
+        ? `${safeName}-status-${durationSuffix}.${videoResult.extension}`
+        : `${safeName}-${durationSuffix}.${videoResult.extension}`,
       mimeType: videoResult.mimeType,
       bytes: videoResult.bytes,
       durationMs: videoResult.durationMs

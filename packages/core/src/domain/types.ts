@@ -21,10 +21,65 @@ export type SocialPlatform = "instagram" | "tiktok" | "local";
 export type ExportProfileId =
   | "video-mp4"
   | "video-webm-alpha"
+  | "whatsapp-status-mp4"
   | "sound-bundle"
   | "standard-webp"
   | "animated-webp"
   | "native-sound-sticker";
+
+/** Extensible Status background kind; future kinds: "solid" | "gradient" | "blur" | "video". */
+export type StatusBackgroundKind = "photo";
+export type StatusBackgroundFit = "cover" | "contain";
+
+export interface StatusPhotoBackgroundAsset {
+  id: string;
+  file: string;
+  source_name: string;
+  format: ImageFormat;
+  width: number;
+  height: number;
+  fit: StatusBackgroundFit;
+  crop_x?: number;
+  crop_y?: number;
+}
+
+export type StatusBackgroundSource = {
+  kind: "photo";
+  asset: StatusPhotoBackgroundAsset;
+};
+
+export interface StatusOverlayPlacement {
+  x: number;
+  y: number;
+  scale: number;
+  rotation_deg?: number;
+}
+
+export interface StatusComposition {
+  width: number;
+  height: number;
+  background: StatusBackgroundSource;
+  placement: StatusOverlayPlacement;
+  duration_ms?: number;
+}
+
+export type RenderBackgroundInput = {
+  kind: "photo";
+  bytes: Uint8Array;
+  format: ImageFormat;
+  width?: number;
+  height?: number;
+  fit?: StatusBackgroundFit;
+  cropX?: number;
+  cropY?: number;
+};
+
+export interface StatusRenderConfig {
+  width: number;
+  height: number;
+  background: RenderBackgroundInput;
+  placement: StatusOverlayPlacement;
+}
 
 export type StrokeOption = "none" | "white-8px";
 export type PreviewBackground = "checker" | "white" | "black" | "gray";
@@ -136,6 +191,7 @@ export interface ProjectManifest {
     profile: ExportProfileId;
     target: "whatsapp";
   };
+  status?: StatusComposition;
   bundle?: BundleMetadata;
 }
 
@@ -197,6 +253,7 @@ export interface VideoRenderRequest {
   cropY?: number;
   cropZoom?: number;
   container: "mp4" | "webm-alpha";
+  status?: StatusRenderConfig;
 }
 
 export interface AnimatedWebpRenderRequest {
@@ -283,6 +340,14 @@ export const EXPORT_PROFILES: Record<ExportProfileId, ExportProfileDefinition> =
     maxAudioMs: LIMITS.DEFAULT_VIDEO_MAX_AUDIO_MS,
     extension: "webm",
     mimeType: "video/webm"
+  },
+  "whatsapp-status-mp4": {
+    id: "whatsapp-status-mp4",
+    enabled: true,
+    requiresAudio: true,
+    maxAudioMs: LIMITS.DEFAULT_VIDEO_MAX_AUDIO_MS,
+    extension: "mp4",
+    mimeType: "video/mp4"
   },
   "sound-bundle": {
     id: "sound-bundle",

@@ -240,7 +240,7 @@ jobs:
             - Recorte de audio local (`MP3`/`WAV`/`OGG`/`M4A`), micrófono (corte automático a los 30 s) o enlace de **MyInstants** con selector **`5s | 10s`**.
             - Interfaz multilingüe en **9 idiomas** (`ES`, `EN`, `PT`, `FR`, `DE`, `IT`, `RU`, `ZH`, `AR`), diálogo *Acerca de y licencias* renovado y botón **`➔`** / **`⬇`** para previsualizar, copiar o descargar (`WebP Animado`, `MP4`, `WebM`, `ZIP` o `WebP`).
 
-            > **Compatibilidad actual con WhatsApp:** A día de hoy, subir el MP4 como sticker con sonido **solo funciona directamente desde Android con WhatsApp Beta** (*Stickers → Crear → elegir MP4 en galería*, sujeto a activación gradual de Meta por cuenta). **Hoy no funciona en WhatsApp PC (normal ni beta), WhatsApp Web ni iPhone (iOS).** El **WebP Animado** (`512×512 ≤ 500 KiB`) es silencioso.
+            > **Compatibilidad actual con WhatsApp:** El MP4 es un video. Enviarlo en un chat manda un video normal y no crea un sticker. En un Android o iPhone cuya cuenta ya tenga la función, guárdalo en la galería y usa *Stickers → Crear → elegir el video → conservar el sonido original*. No funciona en WhatsApp Desktop ni en WhatsApp Web. Si no aparece el botón de sonido, esa cuenta todavía no tiene la función. El **WebP Animado** (`512×512 ≤ 500 KiB`) es silencioso.
 
             ### CLI headless (asset aparte)
 
@@ -270,7 +270,7 @@ jobs:
             - Zero-click `1:1` crop framing, direct matte/transparency selector, microphone capture (30 s cap), and `5s | 10s` audio duration toggle.
             - **9 built-in UI languages** (`ES`, `EN`, `PT`, `FR`, `DE`, `IT`, `RU`, `ZH`, `AR`) and updated About & licenses dialog.
 
-            > **WhatsApp compatibility today:** Uploading the MP4 as a sound sticker **only works directly on Android with WhatsApp Beta** (*Stickers → Create → pick MP4 from gallery*, subject to Meta's gradual per-account rollout). **It does not currently work on WhatsApp PC (stable or beta), WhatsApp Web, or iPhone (iOS).** **Animated WebP** (`512×512 ≤ 500 KiB`) is silent.
+            > **WhatsApp compatibility today:** The MP4 is a video. Sending it in a chat sends a normal video and does not add a sticker. On an Android phone or iPhone whose account already has the feature, save it to the gallery, then use *Stickers → Create → pick the video → keep the original sound*. It does not work on WhatsApp Desktop or WhatsApp Web. If the sound button is missing, the account does not have the feature yet. **Animated WebP** (`512×512 ≤ 500 KiB`) is silent.
 
             #### Headless CLI (separate asset)
 
@@ -300,7 +300,7 @@ jobs:
             - Enquadramento `1:1` sem clique, seletor direto de fundo/transparência, gravação de microfone (limite de 30 s) e botão de duração **`5s | 10s`**.
             - **9 idiomas na interface** (`ES`, `EN`, `PT`, `FR`, `DE`, `IT`, `RU`, `ZH`, `AR`) e janela Sobre e licenças atualizada.
 
-            > **Compatibilidade atual no WhatsApp:** Enviar o MP4 como figurinha com som **só funciona diretamente no Android com WhatsApp Beta** (*Figurinhas → Criar → escolher MP4 na galeria*, sujeito à liberação gradual da Meta por conta). **Hoje não funciona no WhatsApp PC (normal ou beta), WhatsApp Web nem iPhone (iOS).** O **WebP Animado** (`512×512 ≤ 500 KiB`) é silencioso.
+            > **Compatibilidade atual no WhatsApp:** O MP4 é um vídeo. Enviá-lo no chat manda um vídeo comum e não cria uma figurinha. Em um Android ou iPhone cuja conta já tenha o recurso, salve-o na galeria e use *Figurinhas → Criar → escolher o vídeo → manter o som original*. Não funciona no WhatsApp Desktop nem no WhatsApp Web. Se o botão de som não aparecer, essa conta ainda não tem o recurso. O **WebP Animado** (`512×512 ≤ 500 KiB`) é silencioso.
 
             #### CLI headless (arquivo separado)
 

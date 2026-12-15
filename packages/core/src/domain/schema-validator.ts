@@ -4,16 +4,19 @@ import type { ProjectManifest } from "./types";
 
 const ASSET_PATH_PATTERN = /^assets\/[A-Za-z0-9._-]+$/;
 const HEX_COLOR_PATTERN = /^#[0-9A-Fa-f]{6}$/;
+const ALLOWED_STATIC_IMAGE_FORMATS = new Set(["png", "jpeg", "webp", "gif"]);
 const ALLOWED_IMAGE_FORMATS = new Set(["png", "jpeg", "webp", "gif", "mp4", "mov", "webm"]);
 const ALLOWED_AUDIO_FORMATS = new Set(["mp3", "wav", "ogg", "m4a", "aac"]);
 const ALLOWED_PROFILES = new Set([
   "video-mp4",
   "video-webm-alpha",
+  "whatsapp-status-mp4",
   "sound-bundle",
   "standard-webp",
   "animated-webp",
   "native-sound-sticker"
 ]);
+const ALLOWED_STATUS_FITS = new Set(["cover", "contain"]);
 const ALLOWED_AUDIO_MODES = new Set(["original", "replaced", "none"]);
 const ALLOWED_SOCIAL_PLATFORMS = new Set(["instagram", "tiktok", "local"]);
 
@@ -79,7 +82,7 @@ export function validateProjectManifest(raw: unknown): ProjectManifest {
   }
   assertAllowedKeys(
     raw,
-    ["schema_version", "project", "stickers", "audios", "associations", "active_association_id", "export", "bundle"],
+    ["schema_version", "project", "stickers", "audios", "associations", "active_association_id", "export", "status", "bundle"],
     "root"
   );
 
@@ -350,6 +353,128 @@ export function validateProjectManifest(raw: unknown): ProjectManifest {
   }
   if (raw.export.target !== "whatsapp") {
     throw new StikSoundError("package-invalid", "Invalid export.target.");
+  }
+
+  if (raw.status !== undefined) {
+    if (!isPlainObject(raw.status)) {
+      throw new StikSoundError("package-invalid", "Invalid status block.");
+    }
+    assertAllowedKeys(raw.status, ["width", "height", "background", "placement", "duration_ms"], "status");
+    if (
+      typeof raw.status.width !== "number" ||
+      !Number.isInteger(raw.status.width) ||
+      raw.status.width < 2 ||
+      raw.status.width > LIMITS.MAX_VIDEO_DIMENSION ||
+      raw.status.width % 2 !== 0 ||
+      typeof raw.status.height !== "number" ||
+      !Number.isInteger(raw.status.height) ||
+      raw.status.height < 2 ||
+      raw.status.height > LIMITS.MAX_VIDEO_DIMENSION ||
+      raw.status.height % 2 !== 0
+    ) {
+      throw new StikSoundError("package-invalid", "Invalid status dimensions.");
+    }
+    if (
+      raw.status.duration_ms !== undefined &&
+      (typeof raw.status.duration_ms !== "number" ||
+        !Number.isInteger(raw.status.duration_ms) ||
+        raw.status.duration_ms < LIMITS.MIN_TRIM_DURATION_MS ||
+        raw.status.duration_ms > LIMITS.MAX_STICKER_CLIP_MS)
+    ) {
+      throw new StikSoundError("package-invalid", "Invalid status.duration_ms.");
+    }
+
+    if (!isPlainObject(raw.status.background)) {
+      throw new StikSoundError("package-invalid", "Missing status.background.");
+    }
+    if (raw.status.background.kind === "photo") {
+      assertAllowedKeys(raw.status.background, ["kind", "asset"], "statusBackground");
+      const asset = raw.status.background.asset;
+      if (!isPlainObject(asset)) {
+        throw new StikSoundError("package-invalid", "Missing status.background.asset.");
+      }
+      assertAllowedKeys(
+        asset,
+        ["id", "file", "source_name", "format", "width", "height", "fit", "crop_x", "crop_y"],
+        "statusBackgroundAsset"
+      );
+      if (typeof asset.id !== "string" || asset.id.length < 4 || asset.id.length > 64) {
+        throw new StikSoundError("package-invalid", "Invalid status.background.asset.id.");
+      }
+      assertSafeAssetPath(String(asset.file));
+      if (typeof asset.source_name !== "string" || asset.source_name.length > 255) {
+        throw new StikSoundError("package-invalid", "Invalid status.background.asset.source_name.");
+      }
+      if (typeof asset.format !== "string" || !ALLOWED_STATIC_IMAGE_FORMATS.has(asset.format)) {
+        throw new StikSoundError("package-invalid", `Unsupported status background format: ${String(asset.format)}`);
+      }
+      if (
+        typeof asset.width !== "number" ||
+        !Number.isInteger(asset.width) ||
+        asset.width < 1 ||
+        asset.width > LIMITS.MAX_IMAGE_DIMENSION ||
+        typeof asset.height !== "number" ||
+        !Number.isInteger(asset.height) ||
+        asset.height < 1 ||
+        asset.height > LIMITS.MAX_IMAGE_DIMENSION
+      ) {
+        throw new StikSoundError("package-invalid", "Invalid status.background.asset dimensions.");
+      }
+      if (typeof asset.fit !== "string" || !ALLOWED_STATUS_FITS.has(asset.fit)) {
+        throw new StikSoundError("package-invalid", "Invalid status.background.asset.fit.");
+      }
+      if (
+        asset.crop_x !== undefined &&
+        (typeof asset.crop_x !== "number" || !Number.isFinite(asset.crop_x) || asset.crop_x < 0 || asset.crop_x > 1)
+      ) {
+        throw new StikSoundError("package-invalid", "Invalid status.background.asset.crop_x.");
+      }
+      if (
+        asset.crop_y !== undefined &&
+        (typeof asset.crop_y !== "number" || !Number.isFinite(asset.crop_y) || asset.crop_y < 0 || asset.crop_y > 1)
+      ) {
+        throw new StikSoundError("package-invalid", "Invalid status.background.asset.crop_y.");
+      }
+    } else {
+      throw new StikSoundError(
+        "package-invalid",
+        `Unsupported status.background.kind: ${String(raw.status.background.kind)}`
+      );
+    }
+
+    if (!isPlainObject(raw.status.placement)) {
+      throw new StikSoundError("package-invalid", "Missing status.placement.");
+    }
+    assertAllowedKeys(raw.status.placement, ["x", "y", "scale", "rotation_deg"], "statusPlacement");
+    if (
+      typeof raw.status.placement.x !== "number" ||
+      !Number.isFinite(raw.status.placement.x) ||
+      raw.status.placement.x < 0 ||
+      raw.status.placement.x > 1 ||
+      typeof raw.status.placement.y !== "number" ||
+      !Number.isFinite(raw.status.placement.y) ||
+      raw.status.placement.y < 0 ||
+      raw.status.placement.y > 1
+    ) {
+      throw new StikSoundError("package-invalid", "Invalid status.placement coordinates.");
+    }
+    if (
+      typeof raw.status.placement.scale !== "number" ||
+      !Number.isFinite(raw.status.placement.scale) ||
+      raw.status.placement.scale < LIMITS.MIN_STATUS_STICKER_SCALE ||
+      raw.status.placement.scale > LIMITS.MAX_STATUS_STICKER_SCALE
+    ) {
+      throw new StikSoundError("package-invalid", "Invalid status.placement.scale.");
+    }
+    if (
+      raw.status.placement.rotation_deg !== undefined &&
+      (typeof raw.status.placement.rotation_deg !== "number" ||
+        !Number.isFinite(raw.status.placement.rotation_deg) ||
+        raw.status.placement.rotation_deg < -180 ||
+        raw.status.placement.rotation_deg > 180)
+    ) {
+      throw new StikSoundError("package-invalid", "Invalid status.placement.rotation_deg.");
+    }
   }
 
   if (raw.bundle !== undefined) {

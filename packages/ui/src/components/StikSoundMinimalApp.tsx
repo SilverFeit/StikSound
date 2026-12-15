@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  DEFAULT_STATUS_PLACEMENT,
   EXPORT_PROFILES,
   LIMITS,
   LOCALE_NATIVE_NAMES,
@@ -17,7 +18,8 @@ import {
   type LocaleCode,
   type MediaEngine,
   type ProjectWorkspaceState,
-  type SoundProvider
+  type SoundProvider,
+  type StatusOverlayPlacement
 } from "@stiksound/core";
 import arLocale from "../locales/ar.json";
 import deLocale from "../locales/de.json";
@@ -42,6 +44,7 @@ import { CameraCaptureModal, type CameraCaptureBridge } from "./CameraCaptureMod
 import { LibraryConsentDialog, LibraryView } from "./LibraryView";
 import { SocialVideoImportModal } from "./SocialVideoImportModal";
 import { SquareCropStage } from "./SquareCropStage";
+import { StatusComposerStage } from "./StatusComposerStage";
 import { TimelineTrimBar } from "./TimelineTrimBar";
 import { VideoTrimTimeline } from "./VideoTrimTimeline";
 
@@ -173,7 +176,12 @@ export const StikSoundMinimalApp: React.FC<StikSoundMinimalAppProps> = ({
   const [downloadMenuOpen, setDownloadMenuOpen] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
   const [readyArtifact, setReadyArtifact] = useState<ExportArtifact | null>(null);
-  const [maxDurationMs, setMaxDurationMs] = useState<5000 | 10000>(10_000);
+  const [workspaceMode, setWorkspaceMode] = useState<"sticker" | "status">(() =>
+    initialState?.manifest.status ? "status" : "sticker"
+  );
+  const [maxDurationMs, setMaxDurationMs] = useState<5000 | 10000>(() =>
+    initialState?.manifest.status ? 5_000 : 10_000
+  );
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [availableUpdate, setAvailableUpdate] = useState<ReleaseInfo | null>(null);
@@ -245,6 +253,7 @@ export const StikSoundMinimalApp: React.FC<StikSoundMinimalAppProps> = ({
   }, [appVersion, checkForUpdate]);
 
   const stickerFileInputRef = useRef<HTMLInputElement>(null);
+  const statusBgInputRef = useRef<HTMLInputElement>(null);
   const projectZipInputRef = useRef<HTMLInputElement>(null);
   const audioElRef = useRef<HTMLAudioElement | null>(null);
   const previewVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -257,6 +266,8 @@ export const StikSoundMinimalApp: React.FC<StikSoundMinimalAppProps> = ({
   const sticker = project.manifest.stickers[0];
   const audio = project.manifest.audios[0];
   const assoc = project.manifest.associations[0];
+  const statusComp = project.manifest.status;
+  const statusBgAsset = statusComp?.background.kind === "photo" ? statusComp.background.asset : undefined;
   const activeProfile = project.manifest.export.profile;
   const profileDef = EXPORT_PROFILES[activeProfile];
   const effectiveMaxAudioMs = profileDef.requiresAudio
@@ -276,6 +287,16 @@ export const StikSoundMinimalApp: React.FC<StikSoundMinimalAppProps> = ({
     const blob = new Blob([bytes.slice().buffer], { type: stickerMimeType(stickerFormat) });
     return URL.createObjectURL(blob);
   }, [stickerFile, stickerFormat, project.assets]);
+
+  const statusBgFile = statusBgAsset?.file;
+  const statusBgFormat = statusBgAsset?.format;
+  const statusBgPreviewUrl = useMemo(() => {
+    if (!statusBgFile || !statusBgFormat) return null;
+    const bytes = project.assets.get(statusBgFile);
+    if (!bytes || typeof URL.createObjectURL !== "function") return null;
+    const blob = new Blob([bytes.slice().buffer], { type: stickerMimeType(statusBgFormat) });
+    return URL.createObjectURL(blob);
+  }, [statusBgFile, statusBgFormat, project.assets]);
 
   // Keep the looping preview clip on the chosen 5 s window.
   useEffect(() => {
@@ -304,6 +325,14 @@ export const StikSoundMinimalApp: React.FC<StikSoundMinimalAppProps> = ({
       }
     };
   }, [stickerPreviewUrl]);
+
+  useEffect(() => {
+    return () => {
+      if (statusBgPreviewUrl && typeof URL.revokeObjectURL === "function") {
+        URL.revokeObjectURL(statusBgPreviewUrl);
+      }
+    };
+  }, [statusBgPreviewUrl]);
 
   useEffect(() => {
     return () => {
@@ -654,6 +683,36 @@ function inferVideoMimeType(bytes: Uint8Array, name: string): string {
         });
     });
   }, [shell.socialVideo, handleVideoJobImported, handleError]);
+
+  const importStatusBackgroundPhotoBytes = useCallback(
+    async (bytes: Uint8Array, name: string): Promise<boolean> => {
+      stopPlayback();
+      setIsBusy(true);
+      setErrorMessage(null);
+      setStatusMessage(null);
+      setReadyArtifact(null);
+      setDownloadMenuOpen(false);
+      try {
+        const next = await controller.importStatusBackgroundPhoto(project, bytes, name);
+        setProject(next);
+        return true;
+      } catch (err) {
+        handleError(err);
+        return false;
+      } finally {
+        setIsBusy(false);
+      }
+    },
+    [controller, project, handleError, stopPlayback]
+  );
+
+  const updateStatusPlacement = useCallback(
+    (patch: Partial<StatusOverlayPlacement>) => {
+      setReadyArtifact(null);
+      setProject((prev) => controller.updateStatusPlacement(prev, patch));
+    },
+    [controller]
+  );
 
   const importAudioBytes = useCallback(
     async (bytes: Uint8Array, name: string, options?: { skipRemember?: boolean }): Promise<boolean> => {
@@ -1053,7 +1112,8 @@ function inferVideoMimeType(bytes: Uint8Array, name: string): string {
     setStatusMessage(null);
   };
 
-  const hasActiveMedia = Boolean(activeVideoJob || sticker);
+  const isStatusMode = workspaceMode === "status" && !activeVideoJob;
+  const hasActiveMedia = Boolean(activeVideoJob || sticker || (isStatusMode && statusBgAsset));
   const videoJobTrimValid =
     !activeVideoJob ||
     (videoEndMs - videoStartMs >= LIMITS.MIN_TRIM_DURATION_MS &&
@@ -1071,23 +1131,32 @@ function inferVideoMimeType(bytes: Uint8Array, name: string): string {
   const silentVideoAllowsExport = Boolean(sticker && isVideoFormat(sticker.format) && sticker.audio_mode === "none");
   const trimValid = activeVideoJob
     ? videoJobTrimValid
-    : !profileDef.requiresAudio ||
-      silentVideoAllowsExport ||
-      (assoc !== undefined &&
-        assoc.end_ms - assoc.start_ms >= minRequiredTrimMs &&
-        assoc.end_ms - assoc.start_ms <= effectiveMaxAudioMs);
+    : !isStatusMode && !profileDef.requiresAudio
+      ? true
+      : silentVideoAllowsExport ||
+        (assoc !== undefined &&
+          assoc.end_ms - assoc.start_ms >= minRequiredTrimMs &&
+          assoc.end_ms - assoc.start_ms <= effectiveMaxAudioMs);
   const canExport = activeVideoJob
     ? videoJobTrimValid && (videoAudioMode !== "replaced" || Boolean(audio)) && !isBusy
-    : Boolean(sticker) &&
-      (!profileDef.requiresAudio || Boolean(audio) || silentVideoAllowsExport) &&
-      trimValid &&
-      !isBusy;
+    : isStatusMode
+      ? Boolean(statusBgAsset) &&
+        Boolean(sticker) &&
+        (Boolean(audio) || silentVideoAllowsExport) &&
+        trimValid &&
+        !isBusy
+      : Boolean(sticker) &&
+        (!profileDef.requiresAudio || Boolean(audio) || silentVideoAllowsExport) &&
+        trimValid &&
+        !isBusy;
 
   let exportDisabledReason = copy.exportTooltip;
-  if (!hasActiveMedia) exportDisabledReason = copy.exportDisabledMissingSticker;
+  if (isStatusMode && !statusBgAsset) exportDisabledReason = copy.exportDisabledMissingStatusPhoto;
+  else if (!activeVideoJob && !sticker) exportDisabledReason = copy.exportDisabledMissingSticker;
+  else if (!hasActiveMedia) exportDisabledReason = copy.exportDisabledMissingSticker;
   else if (activeVideoJob && videoAudioMode === "replaced" && !audio) {
     exportDisabledReason = copy.exportDisabledMissingAudio;
-  } else if (!activeVideoJob && profileDef.requiresAudio && !audio && !silentVideoAllowsExport) {
+  } else if (!activeVideoJob && (isStatusMode || profileDef.requiresAudio) && !audio && !silentVideoAllowsExport) {
     exportDisabledReason = copy.exportDisabledMissingAudio;
   } else if (!trimValid) {
     exportDisabledReason = copy.exportDisabledTrim.replace("10.0", (effectiveMaxAudioMs / 1000).toFixed(1));
@@ -1231,8 +1300,11 @@ function inferVideoMimeType(bytes: Uint8Array, name: string): string {
     setErrorMessage(null);
     setStatusMessage(null);
     try {
-      const compatibleProfile: ExportProfileId =
-        activeProfile === "video-webm-alpha" && allowTransparent ? "video-webm-alpha" : "video-mp4";
+      const compatibleProfile: ExportProfileId = isStatusMode
+        ? "whatsapp-status-mp4"
+        : activeProfile === "video-webm-alpha" && allowTransparent
+          ? "video-webm-alpha"
+          : "video-mp4";
       const artifact =
         readyArtifact ??
         (activeVideoJob
@@ -1251,8 +1323,14 @@ function inferVideoMimeType(bytes: Uint8Array, name: string): string {
   const handleDownloadWithFormat = async (formatProfile: ExportProfileId) => {
     if (!hasActiveMedia || isBusy) return;
     if (!activeVideoJob) {
+      if (!sticker) return;
+      if (formatProfile === "whatsapp-status-mp4" && !statusBgAsset) return;
       const def = EXPORT_PROFILES[formatProfile];
-      const allowSilent = silentVideoAllowsExport && (formatProfile === "video-mp4" || formatProfile === "video-webm-alpha");
+      const allowSilent =
+        silentVideoAllowsExport &&
+        (formatProfile === "video-mp4" ||
+          formatProfile === "video-webm-alpha" ||
+          formatProfile === "whatsapp-status-mp4");
       if (def.requiresAudio && !allowSilent && (!audio || !trimValid)) return;
     }
 
@@ -1274,7 +1352,9 @@ function inferVideoMimeType(bytes: Uint8Array, name: string): string {
             ? copy.exportSuccessBundle
             : artifact.profile === "standard-webp"
               ? copy.exportSuccessWebp
-              : copy.exportSuccessVideo
+              : artifact.profile === "whatsapp-status-mp4"
+                ? copy.exportSuccessStatus
+                : copy.exportSuccessVideo
       );
     } catch (err) {
       handleError(err);
@@ -1321,6 +1401,45 @@ function inferVideoMimeType(bytes: Uint8Array, name: string): string {
       }
     }
   };
+
+  const switchWorkspaceMode = useCallback(
+    (nextMode: "sticker" | "status") => {
+      if (nextMode === workspaceMode) return;
+      stopPlayback();
+      setReadyArtifact(null);
+      setDownloadMenuOpen(false);
+      setMenuOpen(false);
+      setErrorMessage(null);
+      setStatusMessage(null);
+      setWorkspaceMode(nextMode);
+      if (nextMode === "status") {
+        handleMaxDurationChange(5_000);
+      }
+    },
+    [workspaceMode, stopPlayback, handleMaxDurationChange]
+  );
+
+  const applyOpenedProject = useCallback(
+    (opened: ProjectWorkspaceState) => {
+      setReadyArtifact(null);
+      const openedAssoc = opened.manifest.associations[0];
+      if (opened.manifest.status) {
+        setWorkspaceMode("status");
+        setMaxDurationMs(
+          openedAssoc && openedAssoc.end_ms - openedAssoc.start_ms > 5_000 ? 10_000 : 5_000
+        );
+      } else {
+        setWorkspaceMode("sticker");
+        if (openedAssoc && openedAssoc.end_ms - openedAssoc.start_ms > 5_000) {
+          setMaxDurationMs(10_000);
+        }
+      }
+      setProject(opened);
+      void rememberAsset(opened, "sticker");
+      void rememberAsset(opened, "audio");
+    },
+    [rememberAsset]
+  );
 
   const selectTransparentMode = () => {
     setReadyArtifact(null);
@@ -1522,6 +1641,28 @@ function inferVideoMimeType(bytes: Uint8Array, name: string): string {
           </div>
 
           <div className="stik-right-actions">
+            {!libraryOpen && !activeVideoJob && (
+              <div className="stik-mode-switch" data-testid="workspace-mode-switch" role="group">
+                <button
+                  type="button"
+                  data-testid="mode-sticker-btn"
+                  aria-pressed={workspaceMode === "sticker"}
+                  className={`stik-mode-btn${workspaceMode === "sticker" ? " active" : ""}`}
+                  onClick={() => switchWorkspaceMode("sticker")}
+                >
+                  {copy.modeStickerBtn}
+                </button>
+                <button
+                  type="button"
+                  data-testid="mode-status-btn"
+                  aria-pressed={workspaceMode === "status"}
+                  className={`stik-mode-btn${workspaceMode === "status" ? " active" : ""}`}
+                  onClick={() => switchWorkspaceMode("status")}
+                >
+                  {copy.modeStatusBtn}
+                </button>
+              </div>
+            )}
             {shell.library && (
               <button
                 type="button"
@@ -1581,6 +1722,16 @@ function inferVideoMimeType(bytes: Uint8Array, name: string): string {
           <div className="stik-popover" data-testid="download-format-picker">
             <div className="stik-popover-label">{copy.downloadChooseFormat}</div>
             <div className="stik-popover-actions">
+              {!activeVideoJob && (
+                <button
+                  type="button"
+                  data-testid="download-fmt-whatsapp-status-mp4"
+                  disabled={!statusBgAsset || !sticker || (!audio && !silentVideoAllowsExport) || !trimValid}
+                  onClick={() => handleDownloadWithFormat("whatsapp-status-mp4")}
+                >
+                  {copy.downloadFmtStatusMp4}
+                </button>
+              )}
               {(activeVideoJob || (sticker?.animated && Boolean(engine.encodeAnimatedWebp))) && (
                 <button
                   type="button"
@@ -1597,7 +1748,7 @@ function inferVideoMimeType(bytes: Uint8Array, name: string): string {
                 disabled={
                   activeVideoJob
                     ? !videoJobTrimValid || (videoAudioMode === "replaced" && !audio)
-                    : (!audio && !silentVideoAllowsExport) || !trimValid
+                    : !sticker || (!audio && !silentVideoAllowsExport) || !trimValid
                 }
                 onClick={() => handleDownloadWithFormat("video-mp4")}
               >
@@ -1610,7 +1761,7 @@ function inferVideoMimeType(bytes: Uint8Array, name: string): string {
                   disabled={
                     activeVideoJob
                       ? !videoJobTrimValid || (videoAudioMode === "replaced" && !audio)
-                      : (!audio && !silentVideoAllowsExport) || !trimValid
+                      : !sticker || (!audio && !silentVideoAllowsExport) || !trimValid
                   }
                   onClick={() => handleDownloadWithFormat("video-webm-alpha")}
                 >
@@ -1623,7 +1774,7 @@ function inferVideoMimeType(bytes: Uint8Array, name: string): string {
                 disabled={
                   activeVideoJob
                     ? !videoJobHasEffectiveAudio || !videoJobTrimValid
-                    : !audio || !trimValid
+                    : !sticker || !audio || !trimValid
                 }
                 title={
                   (activeVideoJob && !videoJobHasEffectiveAudio) || (!activeVideoJob && !audio)
@@ -1638,6 +1789,7 @@ function inferVideoMimeType(bytes: Uint8Array, name: string): string {
                 <button
                   type="button"
                   data-testid="download-fmt-standard-webp"
+                  disabled={!sticker}
                   onClick={() => handleDownloadWithFormat("standard-webp")}
                 >
                   {copy.downloadFmtWebp}
@@ -1660,15 +1812,8 @@ function inferVideoMimeType(bytes: Uint8Array, name: string): string {
                   if (shell.openProjectZip) {
                     const zipBytes = await shell.openProjectZip();
                     if (zipBytes) {
-                      setReadyArtifact(null);
                       const opened = await controller.openProject(zipBytes);
-                      const openedAssoc = opened.manifest.associations[0];
-                      if (openedAssoc && openedAssoc.end_ms - openedAssoc.start_ms > 5_000) {
-                        setMaxDurationMs(10_000);
-                      }
-                      setProject(opened);
-                      void rememberAsset(opened, "sticker");
-                      void rememberAsset(opened, "audio");
+                      applyOpenedProject(opened);
                     }
                   } else {
                     projectZipInputRef.current?.click();
@@ -1734,6 +1879,18 @@ function inferVideoMimeType(bytes: Uint8Array, name: string): string {
         }}
       />
       <input
+        ref={statusBgInputRef}
+        type="file"
+        data-testid="status-bg-file-input"
+        accept={IMAGE_ACCEPT}
+        style={{ display: "none" }}
+        onChange={async (e) => {
+          const f = e.target.files?.[0];
+          if (f) await importStatusBackgroundPhotoBytes(new Uint8Array(await f.arrayBuffer()), f.name);
+          e.target.value = "";
+        }}
+      />
+      <input
         ref={projectZipInputRef}
         type="file"
         accept=".zip,.stiksound.zip"
@@ -1742,11 +1899,8 @@ function inferVideoMimeType(bytes: Uint8Array, name: string): string {
           const f = e.target.files?.[0];
           if (f) {
             try {
-              setReadyArtifact(null);
               const opened = await controller.openProject(new Uint8Array(await f.arrayBuffer()));
-              setProject(opened);
-              void rememberAsset(opened, "sticker");
-              void rememberAsset(opened, "audio");
+              applyOpenedProject(opened);
             } catch (err) {
               handleError(err);
             }
@@ -1809,7 +1963,9 @@ function inferVideoMimeType(bytes: Uint8Array, name: string): string {
               autoPlay
               loop
               playsInline
-              className="stik-ready-video"
+              className={`stik-ready-video${
+                readyArtifact.profile === "whatsapp-status-mp4" ? " stik-ready-video-status" : ""
+              }`}
             />
           ) : (
             <div className="stik-sticker-fallback">{readyArtifact.fileName}</div>
@@ -1926,6 +2082,46 @@ function inferVideoMimeType(bytes: Uint8Array, name: string): string {
             {copy.socialEphemeralNotice}
           </p>
         </main>
+      ) : workspaceMode === "status" ? (
+        <StatusComposerStage
+          bgPreviewUrl={statusBgPreviewUrl}
+          bgSourceName={statusBgAsset?.source_name ?? null}
+          stickerPreviewUrl={stickerPreviewUrl}
+          stickerSourceName={sticker?.source_name ?? null}
+          stickerFormat={sticker?.format ?? null}
+          cropX={cropX}
+          cropY={cropY}
+          hasAudio={Boolean(audio)}
+          placement={statusComp?.placement ?? DEFAULT_STATUS_PLACEMENT}
+          canvasWidth={statusComp?.width ?? LIMITS.STATUS_WIDTH_PX}
+          canvasHeight={statusComp?.height ?? LIMITS.STATUS_HEIGHT_PX}
+          durationSec={Math.round((statusComp?.duration_ms ?? maxDurationMs) / 1000)}
+          isBusy={isBusy}
+          labels={{
+            dropPhotoTitle: copy.statusDropPhotoTitle,
+            dropPhotoHint: copy.statusDropPhotoHint,
+            pickPhotoBtn: copy.statusPickPhotoBtn,
+            pickStickerBtn: copy.statusPickStickerBtn,
+            addStickerPrompt: copy.statusAddStickerPrompt,
+            scaleLabel: copy.statusScaleLabel,
+            resetBtn: copy.cropResetBtn,
+            dragHint: copy.statusDragHint,
+            safeZoneTop: copy.statusSafeZoneTop,
+            safeZoneBottom: copy.statusSafeZoneBottom
+          }}
+          onPickPhoto={() => statusBgInputRef.current?.click()}
+          onDropPhoto={async (file) => {
+            if (file.type.startsWith("audio/") || /\.(mp3|wav|ogg|m4a|aac)$/i.test(file.name)) {
+              await importAudioBytes(new Uint8Array(await file.arrayBuffer()), file.name);
+            } else {
+              await importStatusBackgroundPhotoBytes(new Uint8Array(await file.arrayBuffer()), file.name);
+            }
+          }}
+          onPickSticker={() => stickerFileInputRef.current?.click()}
+          onChangePlacement={updateStatusPlacement}
+          onResetPlacement={() => updateStatusPlacement({ ...DEFAULT_STATUS_PLACEMENT })}
+          onTogglePlay={togglePlay}
+        />
       ) : (
         <main
           data-testid="sticker-zone"
@@ -2011,7 +2207,7 @@ function inferVideoMimeType(bytes: Uint8Array, name: string): string {
         </main>
       )}
 
-      {!readyArtifact && sticker && sticker.has_alpha && (
+      {!readyArtifact && !isStatusMode && sticker && sticker.has_alpha && (
         <div className="stik-transparency-bar" data-testid="transparency-picker">
           <span className="stik-trans-label">{copy.transparencyLabel}</span>
           {allowTransparent && (

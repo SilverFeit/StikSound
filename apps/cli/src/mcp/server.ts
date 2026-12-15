@@ -29,7 +29,7 @@ export const MCP_INSTRUCTIONS = [
   "Bulk folder packs: to turn a folder of pictures or clips into stickers, call plan_sticker_pack first and show the counts and resolved pairing to the user. Call create_sticker_pack only after the user agrees, with `confirm: true`. Do not loop create_sound_sticker over a directory; create_sound_sticker remains the tool for one file or for `text`. Default profile is `standard-webp` (if the plan warns that audio files were ignored and the user wants sound, call again with a sound profile and `audio_mode: \"auto\"`). Explain the resolved pairing before confirm: one loose sound is shared by every picture (`shared`); several sounds pair only when the file stem matches in the same folder (`match`); a single picture and a single sound pair even when the names differ; files are never lined up by sort order; sound inside each clip is `embedded`. `roulette` is opt-in only when the user asks for a random soundtrack: with `seed`, the plan shows the pairs; without `seed`, pairs are chosen at export. If the plan's resolved mode is an error, or the user has not agreed to the pairs, do not call create_sticker_pack.",
   "All file paths must be absolute or start with ~/. The server cannot see files attached to the chat, only files on disk.",
   "Outbound network access is restricted to myinstants.com and pinned Tenor API/CDN hosts (tenor.googleapis.com, media.tenor.com, c.tenor.com, media1.tenor.com) over HTTPS; no other host is contacted.",
-  "No output is a WhatsApp sticker with sound: WhatsApp has no public format for one. Always relay the note returned with an export (and pack_dir / pack.json notes for packs)."
+  "No output is a native WhatsApp sticker pack: this export does not implement that handoff. An MP4 is a video; sending it in a chat does not add a sticker. On Android or iPhone, the user can save it to the gallery and use Stickers → Create → keep the original sound if the account already has the feature. It does not work on WhatsApp Desktop or WhatsApp Web. Always relay the note returned with an export (and pack_dir / pack.json notes for packs)."
 ].join(" ");
 
 /** Builds the MCP server backed by the shared CLI headless services. */
@@ -162,7 +162,15 @@ export function createMcpServer(options: ServiceOptions = {}): McpServer {
         profile: z
           .enum(ENABLED_PROFILES)
           .optional()
-          .describe("video-mp4 (default), video-webm-alpha, sound-bundle or standard-webp."),
+          .describe("video-mp4 (default), video-webm-alpha, whatsapp-status-mp4, sound-bundle or standard-webp."),
+        status_background_path: z
+          .string()
+          .optional()
+          .describe("Absolute path (or ~/...) to background photo when profile is whatsapp-status-mp4."),
+        status_x: z.number().min(0).max(1).optional().describe("Horizontal sticker center on 9:16 Status canvas (0..1)."),
+        status_y: z.number().min(0).max(1).optional().describe("Vertical sticker center on 9:16 Status canvas (0..1)."),
+        status_scale: z.number().min(0.15).max(0.95).optional().describe("Sticker width ratio on 9:16 Status canvas (0.15..0.95)."),
+        status_rotation: z.number().min(-180).max(180).optional().describe("Sticker rotation in degrees (-180..180)."),
         name: z.string().max(80).optional().describe("Project name; output filename derives from it."),
         output_dir: z
           .string()
@@ -192,6 +200,11 @@ export function createMcpServer(options: ServiceOptions = {}): McpServer {
           cropY: args.crop_y,
           backgroundColor: args.background_color,
           profile: args.profile,
+          statusBackgroundPath: args.status_background_path,
+          statusX: args.status_x,
+          statusY: args.status_y,
+          statusScale: args.status_scale,
+          statusRotation: args.status_rotation,
           name: args.name,
           outputDir: args.output_dir,
           saveProject: args.save_project,
@@ -227,6 +240,14 @@ export function createMcpServer(options: ServiceOptions = {}): McpServer {
       inputSchema: {
         project_path: z.string().describe("Absolute path (or ~/...) to a .stiksound.zip project."),
         profile: z.enum(ENABLED_PROFILES).optional().describe("Export profile. Default: the one stored in the project."),
+        status_background_path: z
+          .string()
+          .optional()
+          .describe("Absolute path (or ~/...) to background photo when exporting as whatsapp-status-mp4."),
+        status_x: z.number().min(0).max(1).optional().describe("Horizontal sticker center on 9:16 Status canvas (0..1)."),
+        status_y: z.number().min(0).max(1).optional().describe("Vertical sticker center on 9:16 Status canvas (0..1)."),
+        status_scale: z.number().min(0.15).max(0.95).optional().describe("Sticker width ratio on 9:16 Status canvas (0.15..0.95)."),
+        status_rotation: z.number().min(-180).max(180).optional().describe("Sticker rotation in degrees (-180..180)."),
         max_duration_s: z
           .union([z.literal(5), z.literal(10)])
           .optional()
@@ -241,6 +262,11 @@ export function createMcpServer(options: ServiceOptions = {}): McpServer {
         const result = await exportSavedProject(context, {
           projectPath: args.project_path,
           profile: args.profile,
+          statusBackgroundPath: args.status_background_path,
+          statusX: args.status_x,
+          statusY: args.status_y,
+          statusScale: args.status_scale,
+          statusRotation: args.status_rotation,
           maxDurationS: args.max_duration_s,
           outputDir: args.output_dir,
           copyToClipboard: args.copy_to_clipboard,

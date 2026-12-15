@@ -4,14 +4,14 @@ A headless, cross-platform CLI (macOS, Windows, and Linux) for creating StikSoun
 
 It reuses `@stiksound/core` and `@stiksound/providers` directly without modifying or adding dependencies to the Desktop, Chrome Extension, or Web GUI builds.
 
-> **WhatsApp compatibility note:** The exported MP4/WebM is a video file, not an installed WhatsApp sticker. WhatsApp has no public format for native sound stickers; only some Android WhatsApp Beta accounts can import an MP4 from the gallery under *Stickers -> Create* (does not work on WhatsApp Desktop, WhatsApp Web, or iPhone).
+> **WhatsApp compatibility note:** The exported MP4 is a video. Sending it in a chat sends a normal video and does not add a sticker. On an Android phone or iPhone whose account already has the feature, save it to the gallery, then in WhatsApp use *Stickers → Create → pick the video → keep the original sound*. It does not work on WhatsApp Desktop or WhatsApp Web. If the sound button is missing, the account does not have the feature yet. WebM stays a video and is not added to the sticker tray. The native sound-pack API exists for installed sticker apps; this export does not implement that handoff.
 
 ## What the CLI does not do
 
 - **No local library:** the CLI writes directly to `--output` / `--output-dir` and does not manage the GUI library (`IndexedDB` / `library/`).
 - **No camera or microphone capture:** pass local media files (or MyInstants URLs).
 - **No Instagram or TikTok URLs:** social video import is exclusive to the Desktop 2.0 app.
-- **No `animated-webp` or `native-sound-sticker`:** enabled CLI export profiles are `video-mp4`, `video-webm-alpha`, `sound-bundle`, and `standard-webp`.
+- **No `animated-webp` or `native-sound-sticker`:** enabled CLI export profiles are `video-mp4`, `video-webm-alpha`, `whatsapp-status-mp4`, `sound-bundle`, and `standard-webp`.
 
 ## Requirements
 
@@ -92,6 +92,9 @@ stiksound create cat.png -u "https://www.myinstants.com/en/instant/vine-boom-sou
 # Transparent WebM (VP9 + Opus)
 stiksound create cat.png -a boom.mp3 --profile video-webm-alpha
 
+# Vertical 9:16 WhatsApp Status MP4 (photo background + placed sound sticker, 5s default)
+stiksound create cat.png -a boom.mp3 --profile whatsapp-status-mp4 --status-bg photo.jpg --status-x 0.5 --status-y 0.55 --status-scale 0.6
+
 # Portable sound bundle (sticker.webp + sound.ogg + manifest.json) + editable project
 stiksound create cat.png -a boom.mp3 --profile sound-bundle --save-project
 
@@ -118,7 +121,11 @@ Key flags:
 | `--volume <0..1>` | `1` | Audio gain |
 | `--crop-x <0..1>`, `--crop-y <0..1>` | `0.5` | Square crop anchor |
 | `--matte, --bg <#RRGGBB>` | `#FFFFFF` | Background color behind transparency in MP4 |
-| `-p, --profile <profile>` | `video-mp4` | `video-mp4`, `video-webm-alpha`, `sound-bundle`, `standard-webp` |
+| `-p, --profile <profile>` | `video-mp4` | `video-mp4`, `video-webm-alpha`, `whatsapp-status-mp4`, `sound-bundle`, `standard-webp` |
+| `--status-bg <path>` | | Background photo path when using `whatsapp-status-mp4` |
+| `--status-x <0..1>`, `--status-y <0..1>` | `0.5` | Normalized sticker center on the `9:16` Status canvas |
+| `--status-scale <0.15..0.95>` | `0.55` | Sticker width ratio on the `9:16` Status canvas |
+| `--status-rotation <-180..180>` | `0` | Sticker rotation in degrees on the `9:16` Status canvas |
 | `-n, --name <name>` | image name | Project and output base name |
 | `-o, --output <path>` | | Explicit destination file or directory (refuses overwrite without `--force`) |
 | `--output-dir <dir>` | `~/Downloads/StikSound` | Destination folder (auto-suffixes `-2`, `-3`, ...; never overwrites) |

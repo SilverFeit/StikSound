@@ -40,6 +40,7 @@ You can use **StikSound right in your browser** with zero installation (PC, Andr
 | **Paste public Instagram / TikTok links** | ❌ | ❌ | ✅ *(optional)* |
 | **`5s \| 10s` duration switch** | ✅ | ✅ | ✅ |
 | **Export MP4 video with audio** | ✅ | ✅ | ✅ |
+| **Export WhatsApp Status 9:16 (photo + sticker + audio)** | ✅ | ✅ | ✅ |
 | **Export transparent WebM video** | ❌ | ✅ | ✅ |
 | **Export Animated WebP sticker (WhatsApp)** | ❌ | ❌ | ✅ |
 | **Export Static WebP sticker** | ✅ | ✅ | ✅ |
@@ -58,7 +59,8 @@ You can use **StikSound right in your browser** with zero installation (PC, Andr
 
 > [!WARNING]
 > **Real WhatsApp compatibility (don't mix up formats):**
-> - **MP4 with sound:** today, uploading an MP4 as a sound sticker **only works directly on Android with WhatsApp Beta** (*Stickers → Create → pick MP4 from gallery*), and only on accounts where Meta has enabled it. **It does not work on WhatsApp Desktop, WhatsApp Web, or iPhone (iOS).** Pasting or sending an MP4 in a chat always sends a regular video.
+> - **MP4 with sound (1:1):** the file is a video. Sending or pasting it in a chat sends a normal video and does not add a sticker. On an Android phone or iPhone whose account already has the feature, save it to the gallery, then in WhatsApp use *Stickers → Create → pick the video → keep the original sound*. It does not work on WhatsApp Desktop or WhatsApp Web. If the sound button is missing, the account does not have the feature yet.
+> - **WhatsApp Status MP4 (`9:16` · 5 s):** composes a background photo with your sound sticker into a standard vertical video (`720×1280`, 5 s default matching a photo Status). Works immediately on **Android, iPhone, and WhatsApp Web/Desktop** when shared as a Status update.
 > - **Animated WebP (Desktop):** a **silent** animated sticker (`512×512`, up to `500 KB`) ready for WhatsApp.
 > - **Static WebP:** a still image without audio (up to `100 KB`).
 > - **`.stiksound.zip`:** stores an editable project or the sticker and audio separately; WhatsApp does not import a ZIP as a sound sticker.
@@ -116,6 +118,9 @@ stiksound search "vine boom" --limit 5
 
 # Create an MP4 from a local image + audio
 stiksound create cat.png -a boom.mp3 --trim loudest -d 5
+
+# Create a 9:16 WhatsApp Status MP4 (background photo + sound sticker, 5s default)
+stiksound create cat.png -a boom.mp3 --profile whatsapp-status-mp4 --status-bg photo.jpg
 
 # Render a text sticker directly + MyInstants sound
 stiksound create --text "LITERALMENTE YO" -u "https://www.myinstants.com/en/instant/vine-boom-sound-70972/" --trim loudest
@@ -197,12 +202,13 @@ Export audio base: **48 kHz mono** (Opus 64 kbps in sound bundles). Waveform: **
 | Format / Profile | Available on | Contents |
 | --- | --- | --- |
 | **MP4 (`video-mp4`)** | Web, Extension, Desktop, CLI | `1:1` square video over a solid matte with AAC audio (or Opus fallback in WebCodecs where needed). |
+| **WhatsApp Status (`whatsapp-status-mp4`)** | Web, Extension, Desktop, CLI | Vertical `9:16` video (`720×1280`, `5 s` default) composing an extensible photo background with the sound sticker. |
 | **Transparent WebM (`video-webm-alpha`)** | Extension, Desktop, CLI | VP9 video with alpha channel + Opus audio when supported (Web forces `transparentVideo: false`). |
 | **Animated WebP (`animated-webp`)** | Desktop 2.0 only | `512×512` animated sticker, `<= 500 KiB`, **no audio track** (not in CLI `ENABLED_PROFILES`). |
 | **Static WebP (`standard-webp`)** | Web, Extension, Desktop, CLI | Still `1:1` sticker up to `512 px`, `<= 100 KiB`, **no audio**. |
 | **Sound bundle (`sound-bundle` / `.stiksound.zip`)** | Web, Extension, Desktop, CLI | `sticker.webp` + `sound.ogg` (48 kHz mono, 64 kbps) + `manifest.json`, or editable `.stiksound.zip`. |
 
-- **Surface notes:** Web (`videoStickers: true`, IndexedDB) runs classic `WebMediaEngine`; Extension (`videoStickers: false`, IndexedDB) provides popup, side panel, and `editor.html` tab; Desktop 2.0 uses FFmpeg (pinned LGPL shared binaries bundled on Windows installers; system FFmpeg or `STIKSOUND_FFMPEG` on macOS) and an optional pinned `yt-dlp` binary never bundled in installers. `native-sound-sticker` remains disabled.
+- **Surface notes:** Web (`videoStickers: true`, IndexedDB) runs classic `WebMediaEngine`; Extension (`videoStickers: false`, IndexedDB) provides popup, side panel, and `editor.html` tab; Desktop 2.0 uses FFmpeg (pinned LGPL shared binaries bundled on Windows installers; system FFmpeg or `STIKSOUND_FFMPEG` on macOS) and an optional pinned `yt-dlp` binary never bundled in installers. `native-sound-sticker` remains disabled: the sound-pack API already exists for native apps, and this export does not implement it.
 
 ---
 
@@ -301,7 +307,7 @@ Download `StikSound-*-cli.zip` (requires **Node.js 22+** and **FFmpeg**) and run
 | Prompted to install extractor on social URL import | Never pre-bundled by default | Click **Install** in the import dialog, or import a local video file from your computer. |
 | FFmpeg missing on macOS video export | macOS does not preinstall FFmpeg | Install FFmpeg with `brew install ffmpeg` and reopen StikSound. |
 | Animated WebP fails or exceeds 500 KB | Clip is too long or has lots of motion | Trim to a shorter clip (e.g. 5 s) or export as MP4 / WebM instead. |
-| MP4 sends as a regular video on WhatsApp | Pasted in chat or tested on Desktop/Web/iOS | Use Android WhatsApp Beta (*Stickers → Create → gallery*), or export a silent Animated WebP on Desktop. |
+| MP4 sends as a regular video on WhatsApp | Pasted into the chat, or the account does not have the sound button yet | On Android or iPhone, save it to the gallery, then use *Stickers → Create → pick the video → keep the original sound*. It does not work on WhatsApp Desktop or WhatsApp Web. |
 | MyInstants link rejected on the Web | Browser security (CORS) restriction | Download the MP3 from MyInstants and upload it as a file, or use the extension/desktop app. |
 | Library looks empty in the browser | Consent was declined or browser site data was cleared | Accept the prompt when opening Library; if you clear browser data often, use the desktop app or save `.stiksound.zip`. |
 
